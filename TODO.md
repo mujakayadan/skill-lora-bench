@@ -39,6 +39,7 @@ Establish typed benchmark schemas, `SKILL.md` / `tickit` eval ingestion, SHA-pin
 
 ### T-001 Implement corpus and eval fixture loader
 
+- **Issue:** #4
 - **Milestone:** M1
 - **Depends on:** none
 - **Traces:** FR-01, NFR-01, NFR-05, ARCHITECTURE.md §5 Containers
@@ -53,6 +54,7 @@ Create `src/skill_lora_bench/corpus.py` and `src/skill_lora_bench/models.py` def
 
 ### T-002 Implement run manifest and OpenAI-compatible inference client
 
+- **Issue:** #5
 - **Milestone:** M1
 - **Depends on:** T-001
 - **Traces:** FR-02, FR-05, NFR-01, ARCHITECTURE.md §9 Interfaces
@@ -66,6 +68,7 @@ Create `src/skill_lora_bench/inference.py` and `src/skill_lora_bench/arm1.py` ex
 
 ### T-003 Enforce pinned model revisions and GPU optional extra
 
+- **Issue:** #6
 - **Milestone:** M1
 - **Depends on:** none
 - **Traces:** NFR-02, NFR-04, ARCHITECTURE.md §10 Security
@@ -84,6 +87,7 @@ Wire `litemcp serve` (`POST /route`) into Arm 2 so only activated skills and top
 
 ### T-004 Implement `litemcp` `/route` HTTP client with secret redaction
 
+- **Issue:** #7
 - **Milestone:** M2
 - **Depends on:** T-002
 - **Traces:** FR-03, NFR-03, NFR-04, ARCHITECTURE.md §5 Containers
@@ -98,6 +102,7 @@ Create `src/skill_lora_bench/router_client.py` posting `RouteRequest` payloads t
 
 ### T-005 Implement Arm 2 (`moe-prompt`) runner and routing metrics
 
+- **Issue:** #8
 - **Milestone:** M2
 - **Depends on:** T-004
 - **Traces:** FR-02, FR-03, FR-06, ARCHITECTURE.md §7 Runtime flows
@@ -115,6 +120,7 @@ Distill stable core skills into rank-$r$ LoRA adapters and evaluate them via `vL
 
 ### T-006 Build teacher trajectory generator for context distillation
 
+- **Issue:** #9
 - **Milestone:** M3
 - **Depends on:** T-001, T-002
 - **Traces:** FR-04, NFR-01, ARCHITECTURE.md §5 Containers
@@ -128,6 +134,7 @@ Create `src/skill_lora_bench/trajectories.py` generating prompt-stripped trainin
 
 ### T-007 Implement `peft` LoRA distiller and SHA-addressed adapter store
 
+- **Issue:** #10
 - **Milestone:** M3
 - **Depends on:** T-003, T-006
 - **Traces:** FR-04, NFR-01, ARCHITECTURE.md §8 Data
@@ -141,6 +148,7 @@ Create `src/skill_lora_bench/distill.py` running `peft` LoRA SFT over teacher tr
 
 ### T-008 Implement Arm 3 (`moe-lora`) runner with `vLLM` LoRA selection
 
+- **Issue:** #11
 - **Milestone:** M3
 - **Depends on:** T-005, T-007
 - **Traces:** FR-02, FR-05, ARCHITECTURE.md §7 Runtime flows
@@ -158,6 +166,7 @@ Aggregate multi-seed scorecards, wire the user-facing CLI, and verify NFR latenc
 
 ### T-009 Implement multi-seed aggregator, CLI, and scorecard reporter
 
+- **Issue:** #12
 - **Milestone:** M4
 - **Depends on:** T-005, T-008
 - **Traces:** FR-06, FR-07, NFR-02, ARCHITECTURE.md §9 Interfaces
@@ -171,6 +180,7 @@ Create `src/skill_lora_bench/metrics.py`, `src/skill_lora_bench/report.py`, and 
 
 ### T-010 Run observability, security, and runbook verification
 
+- **Issue:** #13
 - **Milestone:** M4
 - **Depends on:** T-009
 - **Traces:** NFR-03, NFR-04, NFR-05, ARCHITECTURE.md §11 Observability
