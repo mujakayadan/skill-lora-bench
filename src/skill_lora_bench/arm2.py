@@ -1,0 +1,208 @@
+"""Arm 2 (moe-prompt) benchmark runner and routing precision/recall/F1 metrics."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
+
+from skill_lora_bench.arm1 import evaluate_response, format_system_prompt, sha256_text, write_traces
+from skill_lora_bench.inference import InferenceRequest, InferenceTransport
+from skill_lora_bench.models import (
+    ArmName,
+    BenchmarkManifest,
+    EvalCase,
+    RoutingMetrics,
+    RunTrace,
+    SkillDoc,
+)
+from skill_lora_bench.router_client import RouteRequest, RouteResponse, RouterTransport
+from skill_lora_bench.security import validate_model_ref
+
+
+def compute_routing_metrics(
+    selected_experts: Sequence[str],
+    selected_tools: Sequence[str],
+    expected_skills: Sequence[str],
+    expected_tools: Sequence[str],
+    latency_ms: float,
+) -> RoutingMetrics:
+    """Compute exact precision, recall, and F1 over expected vs. selected skills/tools."""
+    expected_targets = {("skill", name) for name in expected_skills} | {
+        ("tool", name) for name in expected_tools
+    }
+    selected_targets = {("skill", name) for name in selected_experts} | {
+        ("tool", name) for name in selected_tools
+    }
+
+    if not expected_targets and not selected_targets:
+        precision = 1.0
+        recall = 1.0
+        f1 = 1.0
+    elif not expected_targets or not selected_targets:
+        precision = 0.0
+        recall = 0.0
+        f1 = 0.0
+    else:
+        true_positives = len(expected_targets & selected_targets)
+        precision = true_positives / len(selected_targets)
+        recall = true_positives / len(expected_targets)
+        f1 = (
+            (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0.0 else 0.0
+        )
+
+    return RoutingMetrics(
+        selected_experts=tuple(selected_experts),
+        selected_tools=tuple(selected_tools),
+        routing_precision=precision,
+        routing_recall=recall,
+        routing_f1=f1,
+        router_latency_ms=latency_ms,
+    )
+
+
+def _is_deterministic_hook_skill(skill: SkillDoc) -> bool:
+    name = skill.name.lower()
+    plugin = skill.plugin.lower()
+    rel = skill.relative_path.lower()
+    tags = {tag.lower() for tag in skill.tags}
+    return (
+        "litemcp-hook" in name
+        or "litemcp_hook" in name
+        or "litemcp hooks" in name
+        or plugin in {"litemcp-hooks", "litemcp_hooks"}
+        or "litemcp-hook" in rel
+        or "litemcp-hooks" in tags
+        or "deterministic-hooks" in tags
+    )
+
+
+def _strip_litemcp_hooks_lines(skill: SkillDoc) -> SkillDoc:
+    if "litemcp hooks" not in skill.body.lower():
+        return skill
+    kept_lines = [line for line in skill.body.splitlines() if "litemcp hooks" not in line.lower()]
+    return replace(skill, body="\n".join(kept_lines).strip())
+
+
+def _schema_tool_name(schema: Mapping[str, object]) -> str | None:
+    direct = schema.get("name")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    fn = schema.get("function")
+    if isinstance(fn, Mapping):
+        nested = fn.get("name")
+        if isinstance(nested, str) and nested.strip():
+            return nested.strip()
+    return None
+
+
+def _is_hook_tool_name(name: str | None) -> bool:
+    if name is None:
+        return False
+    lowered = name.lower()
+    return lowered.startswith(("litemcp_hook", "litemcp-hook", "hooks_"))
+
+
+def _select_skills_and_schemas(
+    route_response: RouteResponse,
+    skills: Sequence[SkillDoc],
+    tool_schemas: Sequence[dict[str, object]],
+) -> tuple[list[SkillDoc], list[dict[str, object]]]:
+    activated_expert_set = set(route_response.activated_experts)
+    activated_tool_set = set(route_response.activated_tools)
+
+    selected_skills = [
+        _strip_litemcp_hooks_lines(skill)
+        for skill in skills
+        if skill.name in activated_expert_set and not _is_deterministic_hook_skill(skill)
+    ]
+
+    candidate_schemas: Sequence[dict[str, object]]
+    if route_response.tool_schemas:
+        candidate_schemas = route_response.tool_schemas
+    elif activated_tool_set:
+        candidate_schemas = [
+            schema for schema in tool_schemas if _schema_tool_name(schema) in activated_tool_set
+        ]
+    else:
+        candidate_schemas = ()
+
+    selected_schemas = [
+        schema for schema in candidate_schemas if not _is_hook_tool_name(_schema_tool_name(schema))
+    ]
+    return selected_skills, selected_schemas
+
+
+def run_arm2(
+    manifest: BenchmarkManifest,
+    skills: Sequence[SkillDoc],
+    cases: Sequence[EvalCase],
+    router: RouterTransport,
+    client: InferenceTransport,
+    tool_schemas: Sequence[dict[str, object]] = (),
+    output_dir: Path | None = None,
+) -> list[RunTrace]:
+    """Execute Arm 2 (``moe-prompt``) with router gating and prompt reduction."""
+    validate_model_ref(manifest.model)
+    arm: ArmName = "moe-prompt"
+
+    traces: list[RunTrace] = []
+    for seed in manifest.seeds:
+        for case in cases:
+            route_request = RouteRequest(
+                query=case.prompt,
+                top_k_experts=manifest.top_k_experts,
+                top_k_tools=manifest.top_k_tools,
+                threshold=manifest.router_threshold,
+            )
+            route_response = router.route(route_request)
+
+            selected_skills, selected_schemas = _select_skills_and_schemas(
+                route_response, skills, tool_schemas
+            )
+            system_prompt = format_system_prompt(
+                selected_skills,
+                selected_schemas,
+                header="Follow the routed active skills and tool schemas below.",
+            )
+            system_prompt_sha256 = sha256_text(system_prompt)
+
+            inference_request = InferenceRequest(
+                model=manifest.model.model_id,
+                system_prompt=system_prompt,
+                user_prompt=case.prompt,
+                seed=seed,
+                temperature=manifest.temperature,
+                max_tokens=manifest.max_tokens,
+            )
+            response = client.complete(inference_request)
+            routing_metrics = compute_routing_metrics(
+                selected_experts=route_response.activated_experts,
+                selected_tools=route_response.activated_tools,
+                expected_skills=case.expected_skills,
+                expected_tools=case.expected_tools,
+                latency_ms=route_response.latency_ms,
+            )
+            traces.append(
+                RunTrace(
+                    run_id=manifest.run_id,
+                    arm=arm,
+                    seed=seed,
+                    case_id=case.case_id,
+                    model_id=manifest.model.model_id,
+                    revision=manifest.model.revision,
+                    input_tokens=response.input_tokens,
+                    output_tokens=response.output_tokens,
+                    ttft_ms=response.ttft_ms,
+                    total_latency_ms=response.total_latency_ms,
+                    response_text=response.text,
+                    passed=evaluate_response(case, response.text),
+                    routing=routing_metrics,
+                    system_prompt_sha256=system_prompt_sha256,
+                )
+            )
+
+    if output_dir is not None:
+        write_traces(traces, output_dir)
+
+    return traces

@@ -52,8 +52,8 @@ Create `src/skill_lora_bench/corpus.py` and `src/skill_lora_bench/models.py` def
 
 **Acceptance criteria**
 
-- [ ] `load_skill_corpus` and `load_eval_suite` load valid fixtures and raise structured errors on invalid schemas.
-- [ ] Unit tests in `tests/test_corpus.py` verify deterministic ordering and schema validation.
+- [x] `load_skill_corpus` and `load_eval_suite` load valid fixtures and raise structured errors on invalid schemas.
+- [x] Unit tests in `tests/test_corpus.py` verify deterministic ordering and schema validation.
 
 ### T-002 Implement run manifest and OpenAI-compatible inference client
 
@@ -67,7 +67,7 @@ Create `src/skill_lora_bench/inference.py` and `src/skill_lora_bench/arm1.py` ex
 
 **Acceptance criteria**
 
-- [ ] Arm 1 executes deterministically against a mock OpenAI server in `tests/test_arm1.py` and writes reproducible `RunTrace` JSON.
+- [x] Arm 1 executes deterministically against a mock OpenAI server in `tests/test_arm1.py` and writes reproducible `RunTrace` JSON.
 
 ### T-003 Enforce pinned model revisions and GPU optional extra
 
@@ -81,8 +81,8 @@ Configure `[project.optional-dependencies] gpu` (`torch`, `transformers`, `peft`
 
 **Acceptance criteria**
 
-- [ ] `uv sync --locked` passes on CPU CI without downloading CUDA wheels.
-- [ ] `tests/test_security.py` verifies unpinned model refs (`main`, `latest`) are rejected.
+- [x] `uv sync --locked` passes on CPU CI without downloading CUDA wheels.
+- [x] `tests/test_security.py` verifies unpinned model refs (`main`, `latest`) are rejected.
 
 ## E-02 Decision-Model MoE router integration (Arm 2)
 
@@ -100,8 +100,8 @@ Create `src/skill_lora_bench/router_client.py` posting `RouteRequest` payloads t
 
 **Acceptance criteria**
 
-- [ ] `RouterClient` handles `200`, `401`, and timeout failures cleanly without exposing tokens in logs or exceptions.
-- [ ] Unit tests in `tests/test_router_client.py` verify routing payload/response parsing and redaction.
+- [x] `RouterClient` handles `200`, `401`, and timeout failures cleanly without exposing tokens in logs or exceptions.
+- [x] Unit tests in `tests/test_router_client.py` verify routing payload/response parsing and redaction.
 
 ### T-005 Implement Arm 2 (`moe-prompt`) runner and routing metrics
 
@@ -115,7 +115,7 @@ Create `src/skill_lora_bench/arm2.py` combining `RouterClient` gating with selec
 
 **Acceptance criteria**
 
-- [ ] Arm 2 reduces prompt tokens vs. Arm 1 on multi-plugin fixtures and reports exact routing F1/recall metrics in `tests/test_arm2.py`.
+- [x] Arm 2 reduces prompt tokens vs. Arm 1 on multi-plugin fixtures and reports exact routing F1/recall metrics in `tests/test_arm2.py`.
 
 ## E-03 Context-distilled Skill-to-LoRA pipeline (Arm 3)
 
