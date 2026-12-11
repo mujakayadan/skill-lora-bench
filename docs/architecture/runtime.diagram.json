@@ -1,0 +1,78 @@
+{
+  "title": "Skill LoRA Bench - Local 3-Arm Evaluation & Distillation Topology",
+  "direction": "LR",
+  "nodes": [
+    {
+      "id": "corpus",
+      "icon": "generic.storage.Storage",
+      "label": "tickit SKILL.md & Evals"
+    },
+    {
+      "id": "cli",
+      "icon": "programming.language.Python",
+      "label": "skill-lora-bench CLI"
+    },
+    {
+      "id": "litemcp",
+      "icon": "programming.language.NodeJS",
+      "label": "litemcp serve (/route)"
+    },
+    {
+      "id": "distiller",
+      "icon": "programming.language.Python",
+      "label": "PEFT LoRA Distiller"
+    },
+    {
+      "id": "vllm",
+      "icon": "onprem.compute.Server",
+      "label": "vLLM Multi-LoRA Server"
+    },
+    {
+      "id": "artifacts",
+      "icon": "generic.storage.Storage",
+      "label": "Adapters & Scorecards"
+    },
+    {
+      "id": "hf",
+      "icon": "onprem.compute.Server",
+      "label": "Hugging Face Hub (Pinned SHA)"
+    },
+    {
+      "id": "github",
+      "icon": "onprem.vcs.Github",
+      "label": "GitHub Repo"
+    },
+    {
+      "id": "ci",
+      "icon": "onprem.ci.GithubActions",
+      "label": "GitHub Actions CPU CI"
+    }
+  ],
+  "clusters": [
+    {
+      "label": "Local Workstation (127.0.0.1)",
+      "clusters": [
+        {
+          "label": "Evaluation & Distillation",
+          "nodes": ["corpus", "cli", "distiller", "artifacts"]
+        },
+        {
+          "label": "Local Inference & Routing",
+          "nodes": ["litemcp", "vllm"]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    { "from": "corpus", "to": "cli", "label": "Loads skills & evals" },
+    { "from": "cli", "to": "litemcp", "label": "POST /route + Bearer" },
+    { "from": "cli", "to": "vllm", "label": "POST /v1/chat/completions" },
+    { "from": "cli", "to": "distiller", "label": "Triggers distill" },
+    { "from": "distiller", "to": "artifacts", "label": "Writes SHA LoRA weights" },
+    { "from": "vllm", "to": "artifacts", "label": "Loads LoRA adapters" },
+    { "from": "cli", "to": "artifacts", "label": "Writes summary.json & report.md" },
+    { "from": "distiller", "to": "hf", "label": "Pulls pinned base model", "style": "dashed" },
+    { "from": "vllm", "to": "hf", "label": "Pulls pinned base model", "style": "dashed" },
+    { "from": "github", "to": "ci", "label": "ruff, ty, pytest, uv lock" }
+  ]
+}
