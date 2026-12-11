@@ -152,7 +152,12 @@ def _summarize_arm(arm: ArmName, arm_traces: Sequence[RunTrace]) -> ArmSummary:
     f1_mean = statistics.mean(item.routing_f1 for item in routed) if routed else None
     router_p95 = _p95([item.router_latency_ms for item in routed])
 
-    diversity_mean: float | None = None
+    diversity_values = [
+        trace.exploration_diversity
+        for trace in arm_traces
+        if trace.exploration_diversity is not None
+    ]
+    diversity_mean = statistics.mean(diversity_values) if diversity_values else None
 
     return ArmSummary(
         arm=arm,

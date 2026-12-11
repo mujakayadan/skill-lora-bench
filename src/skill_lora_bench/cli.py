@@ -13,6 +13,7 @@ from pathlib import Path
 from skill_lora_bench.arm1 import run_arm1, write_traces
 from skill_lora_bench.arm2 import run_arm2
 from skill_lora_bench.arm3 import run_arm3
+from skill_lora_bench.arm4 import run_arm4
 from skill_lora_bench.corpus import compute_corpus_hash, load_eval_suite, load_skill_corpus
 from skill_lora_bench.distill import DistillConfig, distill_skill_adapter
 from skill_lora_bench.inference import (
@@ -32,6 +33,7 @@ from skill_lora_bench.models import (
     to_json,
 )
 from skill_lora_bench.report import render_markdown_report, write_report_artifacts
+from skill_lora_bench.rl_train import RLTrainConfig, train_rl_orchestrator
 from skill_lora_bench.router_client import (
     MockExpert,
     MockRouterClient,
@@ -353,7 +355,33 @@ def _cmd_run(args: argparse.Namespace) -> int:
         all_traces.extend(run_arm3(manifest_arm3, skills, cases, router, client))
 
     if 4 in selected_arms:
-        raise SchemaValidationError("arms", "Arm 4 (moe-lora-rl) is implemented in M5")
+        rl_adapter_id = args.rl_adapter_id or base_model.adapter_id
+        manifest_arm4 = BenchmarkManifest(
+            run_id=args.run_id,
+            arm="moe-lora-rl",
+            model=ModelRef(
+                model_id=base_model.model_id,
+                revision=base_model.revision,
+                is_local=base_model.is_local,
+                adapter_id=rl_adapter_id,
+            ),
+            seeds=seeds,
+            corpus_hash=corpus_hash,
+            top_k_experts=args.top_k_experts,
+            top_k_tools=args.top_k_tools,
+            router_threshold=args.threshold,
+        )
+        all_traces.extend(
+            run_arm4(
+                manifest_arm4,
+                skills,
+                cases,
+                router,
+                client,
+                max_turns=args.max_turns,
+                max_worker_summary_chars=args.max_worker_summary_chars,
+            )
+        )
 
     write_traces(all_traces, output_dir)
     summary = aggregate_runs(all_traces, run_id=args.run_id, corpus_hash=corpus_hash)
@@ -390,6 +418,44 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
     if args.fail_on_regression and summary.regressions:
         return 1
+    return 0
+
+
+def _cmd_rl_train(args: argparse.Namespace) -> int:
+    skills = load_skill_corpus(Path(args.skills_dir))
+    eval_path = Path(args.evals)
+    cases = load_eval_suite(eval_path)
+    corpus_hash = compute_corpus_hash(skills, cases)
+    model = ModelRef(
+        model_id=args.model_id,
+        revision=args.revision,
+        is_local=bool(args.is_local),
+    )
+    validate_model_ref(model)
+
+    config = RLTrainConfig(
+        base_model=model,
+        sft_adapter_dir=Path(args.sft_adapter_dir),
+        eval_path=eval_path,
+        output_dir=Path(args.output_dir),
+        corpus_hash=corpus_hash,
+        group_size=args.group_size,
+        max_turns=args.max_turns,
+        exploration_bonus_weight=args.exploration_bonus_weight,
+        redundant_retry_penalty=args.redundant_retry_penalty,
+        seal_replay_ratio=args.seal_replay_ratio,
+        num_steps=args.num_steps,
+        seed=args.seed,
+        dry_run=bool(args.dry_run),
+    )
+    meta = train_rl_orchestrator(config)
+    if args.json:
+        sys.stdout.write(to_json(meta.to_dict(), indent=2) + "\n")
+    else:
+        sys.stdout.write(
+            f"Trained RL adapter {meta.adapter_id} (dry_run={meta.dry_run}, "
+            f"sha256={meta.artifact_sha256[:12]})\n"
+        )
     return 0
 
 
@@ -438,12 +504,20 @@ def build_parser() -> argparse.ArgumentParser:
     run_p = subparsers.add_parser("run", help="Execute multi-seed benchmark across selected arms.")
     run_p.add_argument("--skills-dir", required=True, help="Root directory containing SKILL.md.")
     run_p.add_argument("--evals", required=True, help="Path to JSON/JSONL eval suite.")
-    run_p.add_argument("--arms", default="1,2", help="Comma-separated arms (1,2,3).")
+    run_p.add_argument("--arms", default="1,2", help="Comma-separated arms (1,2,3,4).")
     run_p.add_argument("--seeds", default="11,29,47", help="Comma-separated integer seeds.")
     run_p.add_argument("--model-id", default=DEFAULT_MODEL_ID, help="Pinned model ID.")
     run_p.add_argument("--revision", default=DEFAULT_REVISION, help="Pinned 40-char commit SHA.")
     run_p.add_argument("--is-local", action="store_true", help="Mark model ref as local.")
     run_p.add_argument("--adapter-id", default=None, help="Distilled LoRA ID for Arm 3.")
+    run_p.add_argument("--rl-adapter-id", default=None, help="Stage-2 RL LoRA ID for Arm 4.")
+    run_p.add_argument("--max-turns", type=int, default=3, help="Max rollout turns for Arm 4.")
+    run_p.add_argument(
+        "--max-worker-summary-chars",
+        type=int,
+        default=240,
+        help="Compact worker summary character limit for Arm 4.",
+    )
     run_p.add_argument("--vllm-url", default="http://127.0.0.1:8000", help="OpenAI base URL.")
     run_p.add_argument("--router-url", default="http://127.0.0.1:47821", help="litemcp base URL.")
     run_p.add_argument("--mock", action="store_true", help="Use mock inference and router.")
@@ -473,6 +547,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     report_p.add_argument("--json", action="store_true", help="Emit JSON summary to stdout.")
     report_p.set_defaults(func=_cmd_report)
+
+    rl_p = subparsers.add_parser(
+        "rl-train", help="Run Stage-2 MT-GRPO orchestration RL over SFT LoRA."
+    )
+    rl_p.add_argument("--skills-dir", required=True, help="Root directory containing SKILL.md.")
+    rl_p.add_argument("--evals", required=True, help="Path to JSON/JSONL eval suite.")
+    rl_p.add_argument("--sft-adapter-dir", required=True, help="Stage-1 SFT adapter directory.")
+    rl_p.add_argument("--model-id", default=DEFAULT_MODEL_ID, help="Base Hugging Face ID.")
+    rl_p.add_argument("--revision", default=DEFAULT_REVISION, help="40-char commit SHA.")
+    rl_p.add_argument("--is-local", action="store_true", help="Mark model ref as local.")
+    rl_p.add_argument("--output-dir", required=True, help="RL adapter output directory.")
+    rl_p.add_argument("--group-size", type=int, default=4, help="GRPO rollout group size.")
+    rl_p.add_argument("--max-turns", type=int, default=4, help="Max multi-turn rollout steps.")
+    rl_p.add_argument(
+        "--exploration-bonus-weight",
+        type=float,
+        default=0.25,
+        help="Weight for non-redundant branch exploration bonus.",
+    )
+    rl_p.add_argument(
+        "--redundant-retry-penalty",
+        type=float,
+        default=0.15,
+        help="Penalty for duplicate failing branch retries.",
+    )
+    rl_p.add_argument(
+        "--seal-replay-ratio", type=float, default=0.25, help="SEAL replay mix ratio."
+    )
+    rl_p.add_argument(
+        "--num-steps", type=int, default=100, help="Number of GRPO optimization steps."
+    )
+    rl_p.add_argument("--seed", type=int, default=11, help="Deterministic RL seed.")
+    rl_p.add_argument("--dry-run", action="store_true", help="Validate without GPU training.")
+    rl_p.add_argument("--json", action="store_true", help="Emit JSON metadata to stdout.")
+    rl_p.set_defaults(func=_cmd_rl_train)
 
     return parser
 

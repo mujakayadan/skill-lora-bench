@@ -211,7 +211,7 @@ Create `src/skill_lora_bench/rollout.py` executing multi-turn parallel tool/work
 
 **Acceptance criteria**
 
-- [ ] Rollout env bounds worker summary length and records turn-level rewards plus `exploration_diversity` in `tests/test_rollout.py`.
+- [x] Rollout env bounds worker summary length and records turn-level rewards plus `exploration_diversity` in `tests/test_rollout.py`.
 
 ### T-012 Implement Stage-2 `TRL` `MT-GRPO` LoRA trainer with exploration bonus and `SEAL` replay
 
@@ -225,7 +225,7 @@ Create `src/skill_lora_bench/rl_train.py` running Stage-2 `TRL` `MT-GRPO` LoRA p
 
 **Acceptance criteria**
 
-- [ ] `--dry-run` validates `MT-GRPO` + exploration bonus + `SEAL` replay configs in `tests/test_rl_train.py` without GPU hardware.
+- [x] `--dry-run` validates `MT-GRPO` + exploration bonus + `SEAL` replay configs in `tests/test_rl_train.py` without GPU hardware.
 
 ### T-013 Implement Arm 4 (`moe-lora-rl`) runner and 4-arm comparative scorecard
 
@@ -239,4 +239,4 @@ Create `src/skill_lora_bench/arm4.py` and extend `cli.py` / `report.py` so Arm 4
 
 **Acceptance criteria**
 
-- [ ] Mock 4-arm multi-seed benchmark runs end-to-end in `tests/test_arm4.py` and emits paired Arm 4 vs. Arm 3 deltas in `summary.json` / `report.md`.
+- [x] Mock 4-arm multi-seed benchmark runs end-to-end in `tests/test_arm4.py` and emits paired Arm 4 vs. Arm 3 deltas in `summary.json` / `report.md`.
