@@ -159,3 +159,84 @@ def test_arm3_requires_adapter_id() -> None:
     )
     with pytest.raises(SchemaValidationError, match="adapter_id"):
         run_arm3(manifest, (), (), MockRouterClient(), MockInferenceTransport())
+
+
+def test_arm3_hybrid_keeps_routed_schemas_while_promptless_omits_them() -> None:
+    skills = [
+        SkillDoc(
+            name="github-ci-triage",
+            description="Inspect failing CI checks.",
+            body="Detailed instructions baked into adapter weights.",
+            plugin="ops-github",
+            relative_path="ops-github/SKILL.md",
+            content_sha256="a" * 64,
+        )
+    ]
+    tool_schemas: list[dict[str, object]] = [
+        {"name": "github_pr_checks", "plugin": "ops-github", "tier": "read"},
+        {"name": "github_pr_merge", "plugin": "ops-github", "tier": "write"},
+    ]
+    cases = [
+        EvalCase(
+            case_id="case-read",
+            prompt="Check PR checks read-only",
+            expected_skills=("github-ci-triage",),
+            expected_tools=("github_pr_checks",),
+            checks=("github_pr_checks",),
+            metadata={"plugin": "ops-github", "tier": "read"},
+        )
+    ]
+    router = MockRouterClient(
+        experts=[
+            MockExpert(
+                skill_name="ops-github-read",
+                description="Check PR checks read-only",
+                tools=("github_pr_checks",),
+                tool_schemas=(tool_schemas[0],),
+            )
+        ]
+    )
+    prompts: list[str] = []
+
+    def handler(req: InferenceRequest) -> str:
+        prompts.append(req.system_prompt)
+        return "github_pr_checks"
+
+    manifest = BenchmarkManifest(
+        run_id="hybrid-cmp",
+        arm="moe-lora-hybrid",
+        model=ModelRef(
+            model_id="Qwen/Qwen2.5-7B-Instruct",
+            revision=VALID_SHA,
+            adapter_id="skill-lora-abc123",
+        ),
+        seeds=(11,),
+        corpus_hash="d" * 64,
+        top_k_experts=1,
+        router_threshold=0.1,
+    )
+    hybrid = run_arm3(
+        manifest,
+        skills,
+        cases,
+        router,
+        MockInferenceTransport(handler=handler),
+        tool_schemas=tool_schemas,
+        include_tool_schemas=True,
+        arm_name="moe-lora-hybrid",
+    )
+    promptless = run_arm3(
+        manifest,
+        skills,
+        cases,
+        router,
+        MockInferenceTransport(handler=handler),
+        tool_schemas=tool_schemas,
+        include_tool_schemas=False,
+        arm_name="moe-lora-sft",
+    )
+    assert hybrid[0].arm == "moe-lora-hybrid"
+    assert promptless[0].arm == "moe-lora-sft"
+    assert "github_pr_checks" in prompts[0]
+    assert "Detailed instructions" not in prompts[0]
+    assert "github_pr_checks" not in prompts[1]

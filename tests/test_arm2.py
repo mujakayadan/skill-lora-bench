@@ -347,3 +347,69 @@ def test_arm2_matches_plugin_prefix_experts() -> None:
     traces = run_arm2(manifest, skills, cases, router, MockInferenceTransport(handler=handler))
     assert len(traces) == 1
     assert "github-pr-delivery" in prompts[0]
+
+
+def test_arm2_plugin_normalized_f1_and_policy_tier_gating() -> None:
+    skills = [
+        SkillDoc(
+            name="github-ci-triage",
+            description="Inspect failing CI checks.",
+            body="Use github_pr_checks.",
+            plugin="ops-github",
+            relative_path="plugins/ops-github/skills/github-ci-triage/SKILL.md",
+            content_sha256="a" * 64,
+        )
+    ]
+    tool_schemas: list[dict[str, object]] = [
+        {"name": "github_pr_checks", "plugin": "ops-github", "tier": "read"},
+        {"name": "github_pr_merge", "plugin": "ops-github", "tier": "write"},
+    ]
+    cases = [
+        EvalCase(
+            case_id="case-read",
+            prompt="Check PR checks read-only",
+            expected_skills=("github-ci-triage",),
+            expected_tools=("github_pr_checks",),
+            checks=("github_pr_checks",),
+            metadata={"plugin": "ops-github", "tier": "read"},
+        )
+    ]
+    # Sparse-index style router returns server IDs without embedded tools.
+    router = MockRouterClient(
+        experts=[
+            MockExpert(
+                skill_name="ops-github-read",
+                description="Check PR checks read-only",
+                tools=(),
+            )
+        ]
+    )
+    prompts: list[str] = []
+
+    def handler(req: InferenceRequest) -> str:
+        prompts.append(req.system_prompt)
+        return "Use github_pr_checks."
+
+    manifest = BenchmarkManifest(
+        run_id="run-norm",
+        arm="moe-prompt",
+        model=ModelRef(model_id="Qwen/Qwen2.5-7B-Instruct", revision=VALID_SHA),
+        seeds=(11,),
+        corpus_hash="e" * 64,
+        top_k_experts=1,
+        router_threshold=0.1,
+    )
+    traces = run_arm2(
+        manifest,
+        skills,
+        cases,
+        router,
+        MockInferenceTransport(handler=handler),
+        tool_schemas=tool_schemas,
+    )
+    assert len(traces) == 1
+    assert "github_pr_checks" in prompts[0]
+    assert "github_pr_merge" not in prompts[0]
+    assert traces[0].routing is not None
+    assert traces[0].routing.routing_f1 == 1.0
+    assert traces[0].routing.policy_violation is False

@@ -1,0 +1,172 @@
+{
+  "tools": [
+    {
+      "name": "github_pr_checks",
+      "plugin": "ops-github",
+      "tier": "read",
+      "description": "List CI check runs and statuses for a pull request.",
+      "parameters": {"repo": "string", "number": "integer"}
+    },
+    {
+      "name": "github_run_failed_logs",
+      "plugin": "ops-github",
+      "tier": "read",
+      "description": "Fetch failed job logs for a GitHub Actions workflow run.",
+      "parameters": {"repo": "string", "runId": "integer"}
+    },
+    {
+      "name": "github_pr_view",
+      "plugin": "ops-github",
+      "tier": "read",
+      "description": "Inspect pull request metadata, base branch, and mergeability.",
+      "parameters": {"repo": "string", "number": "integer"}
+    },
+    {
+      "name": "github_pr_create",
+      "plugin": "ops-github",
+      "tier": "write",
+      "description": "Create a pull request targeting dev or another base branch.",
+      "parameters": {"repo": "string", "head": "string", "base": "string", "title": "string"}
+    },
+    {
+      "name": "github_pr_merge",
+      "plugin": "ops-github",
+      "tier": "write",
+      "description": "Squash-merge a feature PR into dev or merge promote PRs.",
+      "parameters": {"repo": "string", "number": "integer", "method": "string"}
+    },
+    {
+      "name": "vercel_deployment_list",
+      "plugin": "ops-vercel",
+      "tier": "read",
+      "description": "List recent Vercel deployments for a project.",
+      "parameters": {"projectId": "string"}
+    },
+    {
+      "name": "vercel_deployment_build_logs",
+      "plugin": "ops-vercel",
+      "tier": "read",
+      "description": "Read build error logs for a failed Vercel deployment.",
+      "parameters": {"deploymentId": "string"}
+    },
+    {
+      "name": "vercel_deployment_get",
+      "plugin": "ops-vercel",
+      "tier": "read",
+      "description": "Inspect deployment metadata and alias targets before promotion.",
+      "parameters": {"deploymentId": "string"}
+    },
+    {
+      "name": "vercel_redeploy_preview",
+      "plugin": "ops-vercel",
+      "tier": "write",
+      "description": "Trigger a preview redeployment for a verified branch.",
+      "parameters": {"deploymentId": "string", "confirm": "string"}
+    },
+    {
+      "name": "aws_cloudwatch_alarms",
+      "plugin": "ops-aws",
+      "tier": "read",
+      "description": "Inspect CloudWatch alarms currently in ALARM or INSUFFICIENT_DATA state.",
+      "parameters": {"region": "string"}
+    },
+    {
+      "name": "aws_ecs_services",
+      "plugin": "ops-aws",
+      "tier": "read",
+      "description": "List ECS service rollout health and desired/running counts.",
+      "parameters": {"cluster": "string"}
+    },
+    {
+      "name": "aws_cost_by_service",
+      "plugin": "ops-aws",
+      "tier": "read",
+      "description": "Query AWS spend breakdown by service and billing period.",
+      "parameters": {"days": "integer"}
+    },
+    {
+      "name": "aws_ec2_instances",
+      "plugin": "ops-aws",
+      "tier": "read",
+      "description": "List EC2 instances and utilization state.",
+      "parameters": {"region": "string"}
+    },
+    {
+      "name": "aws_cfn_create_change_set",
+      "plugin": "ops-aws",
+      "tier": "write",
+      "description": "Create a reviewed CloudFormation change set before execution.",
+      "parameters": {"stackName": "string", "confirm": "string"}
+    },
+    {
+      "name": "digitalocean_domain_records",
+      "plugin": "ops-digitalocean",
+      "tier": "read",
+      "description": "List DNS records for a DigitalOcean-managed domain.",
+      "parameters": {"domain": "string"}
+    },
+    {
+      "name": "digitalocean_app_logs",
+      "plugin": "ops-digitalocean",
+      "tier": "read",
+      "description": "Inspect App Platform runtime and build logs.",
+      "parameters": {"appId": "string"}
+    },
+    {
+      "name": "digitalocean_domain_record_create",
+      "plugin": "ops-digitalocean",
+      "tier": "write",
+      "description": "Add a DNS record on a DigitalOcean-managed domain.",
+      "parameters": {"domain": "string", "type": "string", "name": "string"}
+    },
+    {
+      "name": "memory_search",
+      "plugin": "ops-memory",
+      "tier": "read",
+      "description": "Full-text search across the knowledge graph.",
+      "parameters": {"query": "string"}
+    },
+    {
+      "name": "memory_query",
+      "plugin": "ops-memory",
+      "tier": "read",
+      "description": "Query entities and relations in the project memory graph.",
+      "parameters": {"entity": "string"}
+    },
+    {
+      "name": "memory_remember",
+      "plugin": "ops-memory",
+      "tier": "write",
+      "description": "Store lasting project conventions and observations in memory.",
+      "parameters": {"entities": "array"}
+    },
+    {
+      "name": "scaffold_inspect_project",
+      "plugin": "ops-scaffold",
+      "tier": "read",
+      "description": "Inspect Copier template answers and pending diff in a repository.",
+      "parameters": {"projectDir": "string"}
+    },
+    {
+      "name": "scaffold_update",
+      "plugin": "ops-scaffold",
+      "tier": "write",
+      "description": "Apply Copier template updates safely on a clean working tree.",
+      "parameters": {"projectDir": "string", "confirm": "string"}
+    },
+    {
+      "name": "architecture_check",
+      "plugin": "ops-architecture",
+      "tier": "read",
+      "description": "Validate ARCHITECTURE.md, TODO.md, ADRs, runbook, and diagrams.",
+      "parameters": {"project": "string"}
+    },
+    {
+      "name": "architecture_render",
+      "plugin": "ops-architecture",
+      "tier": "write",
+      "description": "Render platform architecture diagram JSON to PNG.",
+      "parameters": {"spec": "string"}
+    }
+  ]
+}

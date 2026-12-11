@@ -82,12 +82,15 @@ class OpenAIInferenceClient:
         base_url: str = "http://127.0.0.1:8000",
         api_key: str | None = None,
         timeout_s: float = 30.0,
+        *,
+        stream: bool = False,
     ) -> None:
         if timeout_s <= 0:
             raise ValueError("timeout_s must be positive")
         self._scheme, self._host, self._port, self._base_path = _validate_http_url(base_url)
         self._timeout_s = timeout_s
         self._api_key = self._resolve_api_key(api_key)
+        self._stream = stream
 
     @staticmethod
     def _resolve_api_key(explicit_key: str | None) -> str | None:
@@ -120,23 +123,25 @@ class OpenAIInferenceClient:
         endpoint = f"{self._base_path}/v1/chat/completions"
         headers: dict[str, str] = {
             "Content-Type": "application/json",
-            "Accept": "application/json",
+            "Accept": "text/event-stream" if self._stream else "application/json",
         }
         if self._api_key is not None:
             headers["Authorization"] = f"Bearer {self._api_key}"
 
-        payload = json.dumps(
-            {
-                "model": request.model,
-                "messages": [
-                    {"role": "system", "content": request.system_prompt},
-                    {"role": "user", "content": request.user_prompt},
-                ],
-                "seed": request.seed,
-                "temperature": request.temperature,
-                "max_tokens": request.max_tokens,
-            }
-        ).encode("utf-8")
+        body_obj: dict[str, object] = {
+            "model": request.model,
+            "messages": [
+                {"role": "system", "content": request.system_prompt},
+                {"role": "user", "content": request.user_prompt},
+            ],
+            "seed": request.seed,
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+        }
+        if self._stream:
+            body_obj["stream"] = True
+            body_obj["stream_options"] = {"include_usage": True}
+        payload = json.dumps(body_obj).encode("utf-8")
 
         secrets = self._secrets()
         start = time.perf_counter()
@@ -144,8 +149,31 @@ class OpenAIInferenceClient:
         try:
             conn.request("POST", endpoint, body=payload, headers=headers)
             response = conn.getresponse()
-            raw_body = response.read()
             status = response.status
+            if status != 200:
+                raw_err = response.read().decode("utf-8", errors="replace")
+                safe_body = redact_text(raw_err[:512], secrets=secrets)
+                safe_headers = redact_headers(headers)
+                message = redact_text(
+                    f"Inference server returned HTTP {status}: {safe_body}",
+                    secrets=secrets,
+                )
+                logger.error(
+                    "Inference HTTP failure status=%s headers=%s body=%s",
+                    status,
+                    safe_headers,
+                    safe_body,
+                )
+                raise InferenceClientError(message, status_code=status)
+
+            if self._stream:
+                return _read_openai_sse_stream(
+                    response=response,
+                    request=request,
+                    start=start,
+                    secrets=secrets,
+                )
+            raw_body = response.read()
         except TimeoutError as exc:
             message = redact_text(
                 f"Inference request timed out after {self._timeout_s:.2f}s: {exc}",
@@ -163,21 +191,6 @@ class OpenAIInferenceClient:
         total_latency_ms = max(0.0, (time.perf_counter() - start) * 1000.0)
         decoded_body = raw_body.decode("utf-8", errors="replace")
 
-        if status != 200:
-            safe_body = redact_text(decoded_body[:512], secrets=secrets)
-            safe_headers = redact_headers(headers)
-            message = redact_text(
-                f"Inference server returned HTTP {status}: {safe_body}",
-                secrets=secrets,
-            )
-            logger.error(
-                "Inference HTTP failure status=%s headers=%s body=%s",
-                status,
-                safe_headers,
-                safe_body,
-            )
-            raise InferenceClientError(message, status_code=status)
-
         try:
             parsed = json.loads(decoded_body)
         except json.JSONDecodeError as exc:
@@ -194,6 +207,88 @@ class OpenAIInferenceClient:
             total_latency_ms=total_latency_ms,
             secrets=secrets,
         )
+
+
+def _read_openai_sse_stream(
+    *,
+    response: http.client.HTTPResponse,
+    request: InferenceRequest,
+    start: float,
+    secrets: tuple[str, ...],
+) -> InferenceResponse:
+    chunks: list[str] = []
+    ttft_ms: float | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    resolved_model = request.model
+
+    while True:
+        raw_line = response.readline()
+        if not raw_line:
+            break
+        line = raw_line.decode("utf-8", errors="replace").strip()
+        if not line or line.startswith(":") or not line.startswith("data:"):
+            continue
+        data_part = line[5:].strip()
+        if data_part == "[DONE]":
+            break
+        try:
+            parsed = json.loads(data_part)
+        except json.JSONDecodeError as exc:
+            message = redact_text(
+                f"Inference SSE stream returned malformed JSON: {exc.msg}",
+                secrets=secrets,
+            )
+            logger.error("%s", message)
+            raise InferenceClientError(message, status_code=200) from exc
+        if not isinstance(parsed, Mapping):
+            continue
+
+        model_val = parsed.get("model")
+        if isinstance(model_val, str) and model_val.strip():
+            resolved_model = model_val
+
+        raw_usage = parsed.get("usage")
+        if isinstance(raw_usage, Mapping):
+            raw_in = raw_usage.get("prompt_tokens")
+            if isinstance(raw_in, int) and not isinstance(raw_in, bool) and raw_in >= 0:
+                prompt_tokens = raw_in
+            raw_out = raw_usage.get("completion_tokens")
+            if isinstance(raw_out, int) and not isinstance(raw_out, bool) and raw_out >= 0:
+                completion_tokens = raw_out
+
+        choices = parsed.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
+            continue
+        delta = choices[0].get("delta")
+        if not isinstance(delta, Mapping):
+            continue
+        content = delta.get("content")
+        if isinstance(content, str) and content:
+            if ttft_ms is None:
+                ttft_ms = max(0.0, (time.perf_counter() - start) * 1000.0)
+            chunks.append(content)
+
+    total_latency_ms = max(0.0, (time.perf_counter() - start) * 1000.0)
+    text = "".join(chunks)
+    if secrets:
+        text = redact_text(text, secrets=secrets)
+    resolved_in = (
+        prompt_tokens
+        if prompt_tokens is not None
+        else max(1, _estimate_tokens(f"{request.system_prompt}\n{request.user_prompt}"))
+    )
+    resolved_out = completion_tokens if completion_tokens is not None else _estimate_tokens(text)
+    resolved_ttft = ttft_ms if ttft_ms is not None else total_latency_ms
+    return InferenceResponse(
+        text=text,
+        input_tokens=resolved_in,
+        output_tokens=resolved_out,
+        ttft_ms=round(resolved_ttft, 3),
+        total_latency_ms=round(total_latency_ms, 3),
+        model=resolved_model,
+        seed=request.seed,
+    )
 
 
 def _extract_ttft_ms(

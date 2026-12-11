@@ -24,6 +24,8 @@ from skill_lora_bench.inference import (
 )
 from skill_lora_bench.metrics import aggregate_runs
 from skill_lora_bench.models import (
+    VALID_ARMS,
+    ArmName,
     BenchmarkManifest,
     EvalCase,
     ModelRef,
@@ -32,6 +34,7 @@ from skill_lora_bench.models import (
     SkillDoc,
     to_json,
 )
+from skill_lora_bench.rag_bm25 import run_rag_bm25
 from skill_lora_bench.report import render_markdown_report, write_report_artifacts
 from skill_lora_bench.rl_train import RLTrainConfig, train_rl_orchestrator
 from skill_lora_bench.router_client import (
@@ -62,21 +65,57 @@ def _parse_seeds(raw: str) -> tuple[int, ...]:
     return tuple(seeds)
 
 
-def _parse_arms(raw: str) -> tuple[int, ...]:
-    parts = [part.strip() for part in raw.split(",") if part.strip()]
+_ARM_SHORTHANDS: dict[str, ArmName] = {
+    "1": "full-prompt",
+    "1b": "rag-bm25",
+    "2": "moe-prompt",
+    "3": "moe-lora-sft",
+    "3b": "moe-lora-hybrid",
+    "4": "moe-lora-rl",
+}
+
+
+def _parse_arms(raw: str) -> tuple[ArmName, ...]:
+    parts = [part.strip().lower() for part in raw.split(",") if part.strip()]
     if not parts:
-        raise SchemaValidationError("arms", "must select at least one arm (1, 2, 3, or 4)")
-    arms: list[int] = []
+        raise SchemaValidationError(
+            "arms",
+            "must select at least one arm (1, 1b, 2, 3, 3b, 4 or ArmName)",
+        )
+    arms: list[ArmName] = []
+    valid_set = set(VALID_ARMS)
     for part in parts:
-        try:
-            arm_num = int(part)
-        except ValueError as exc:
-            raise SchemaValidationError("arms", f"invalid arm number: {part!r}") from exc
-        if arm_num not in {1, 2, 3, 4}:
-            raise SchemaValidationError("arms", f"unsupported arm {arm_num}; expected 1..4")
-        if arm_num not in arms:
-            arms.append(arm_num)
+        resolved: ArmName | None = _ARM_SHORTHANDS.get(part)
+        if resolved is None and part in valid_set:
+            resolved = part  # type: ignore[assignment]
+        if resolved is None:
+            raise SchemaValidationError(
+                "arms",
+                f"unsupported arm {part!r}; expected one of 1, 1b, 2, 3, 3b, 4 or {', '.join(VALID_ARMS)}",
+            )
+        if resolved not in arms:
+            arms.append(resolved)
     return tuple(arms)
+
+
+def _load_tool_schemas(raw_path: str | None) -> tuple[dict[str, object], ...]:
+    if not raw_path:
+        return ()
+    path = Path(raw_path)
+    if not path.is_file():
+        raise SchemaValidationError("tool_schemas", f"tool schemas file not found: {path}")
+    try:
+        decoded: object = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SchemaValidationError("tool_schemas", f"invalid JSON: {exc.msg}") from exc
+    if isinstance(decoded, dict):
+        decoded = decoded.get("tools")
+    if not isinstance(decoded, list) or not all(isinstance(item, dict) for item in decoded):
+        raise SchemaValidationError(
+            "tool_schemas",
+            'expected a JSON list of tool schema objects or {"tools": [...]}',
+        )
+    return tuple(decoded)
 
 
 def _build_mock_router_from_skills(
@@ -125,10 +164,11 @@ def _build_inference_client(
     vllm_url: str,
     cases: Sequence[EvalCase],
     timeout_s: float = 60.0,
+    stream: bool = False,
 ) -> InferenceTransport:
     if use_mock:
         return _build_mock_inference(cases)
-    return OpenAIInferenceClient(base_url=vllm_url, timeout_s=timeout_s)
+    return OpenAIInferenceClient(base_url=vllm_url, timeout_s=timeout_s, stream=stream)
 
 
 def _build_router_client(
@@ -230,26 +270,39 @@ def _cmd_distill(args: argparse.Namespace) -> int:
     validate_model_ref(model)
 
     output_dir = Path(args.output_dir)
-    dataset_path = output_dir / "trajectories.jsonl"
-    manifest = BenchmarkManifest(
-        run_id=args.run_id,
-        arm="moe-lora-sft",
-        model=model,
-        seeds=_parse_seeds(args.seeds),
-        corpus_hash=corpus_hash,
+    tool_schemas = _load_tool_schemas(getattr(args, "tool_schemas", None))
+    explicit_dataset = getattr(args, "dataset", None)
+    dataset_path = (
+        Path(explicit_dataset) if explicit_dataset else (output_dir / "trajectories.jsonl")
     )
-    teacher = _build_inference_client(
-        use_mock=bool(args.mock),
-        vllm_url=args.vllm_url,
-        cases=cases,
-    )
-    dataset = generate_teacher_trajectories(
-        manifest,
-        skills,
-        cases,
-        teacher,
-        output_path=dataset_path,
-    )
+    seeds = _parse_seeds(args.seeds)
+
+    dataset_summary: dict[str, object]
+    if explicit_dataset:
+        dataset_summary = {"source": dataset_path.as_posix()}
+    else:
+        manifest = BenchmarkManifest(
+            run_id=args.run_id,
+            arm="moe-lora-sft",
+            model=model,
+            seeds=seeds,
+            corpus_hash=corpus_hash,
+        )
+        teacher = _build_inference_client(
+            use_mock=bool(args.mock),
+            vllm_url=args.vllm_url,
+            cases=cases,
+        )
+        dataset = generate_teacher_trajectories(
+            manifest,
+            skills,
+            cases,
+            teacher,
+            tool_schemas=tool_schemas,
+            output_path=dataset_path,
+        )
+        dataset_summary = dataset.to_dict()
+
     config = DistillConfig(
         base_model=model,
         dataset_path=dataset_path,
@@ -258,13 +311,15 @@ def _cmd_distill(args: argparse.Namespace) -> int:
         lora_r=args.lora_r,
         lora_alpha=args.lora_alpha,
         num_epochs=args.epochs,
-        seed=manifest.seeds[0],
+        batch_size=args.batch_size,
+        max_seq_length=args.max_seq_length,
+        seed=seeds[0],
         dry_run=bool(args.dry_run),
     )
     meta = distill_skill_adapter(config)
 
     payload: dict[str, object] = {
-        "dataset": dataset.to_dict(),
+        "dataset": dataset_summary,
         "adapter": meta.to_dict(),
     }
     if args.json:
@@ -280,6 +335,7 @@ def _cmd_distill(args: argparse.Namespace) -> int:
 def _cmd_run(args: argparse.Namespace) -> int:
     skills = load_skill_corpus(Path(args.skills_dir))
     cases = load_eval_suite(Path(args.evals))
+    tool_schemas = _load_tool_schemas(getattr(args, "tool_schemas", None))
     corpus_hash = compute_corpus_hash(skills, cases)
     seeds = _parse_seeds(args.seeds)
     selected_arms = _parse_arms(args.arms)
@@ -296,6 +352,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         use_mock=bool(args.mock),
         vllm_url=args.vllm_url,
         cases=cases,
+        stream=bool(getattr(args, "stream_ttft", False)),
     )
     router = _build_router_client(
         use_mock=bool(args.mock_router or args.mock),
@@ -307,7 +364,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     output_dir = Path(args.output_dir)
     all_traces: list[RunTrace] = []
 
-    if 1 in selected_arms:
+    if "full-prompt" in selected_arms:
         manifest_arm1 = BenchmarkManifest(
             run_id=args.run_id,
             arm="full-prompt",
@@ -322,9 +379,28 @@ def _cmd_run(args: argparse.Namespace) -> int:
             top_k_tools=args.top_k_tools,
             router_threshold=args.threshold,
         )
-        all_traces.extend(run_arm1(manifest_arm1, skills, cases, client))
+        all_traces.extend(run_arm1(manifest_arm1, skills, cases, client, tool_schemas=tool_schemas))
 
-    if 2 in selected_arms:
+    if "rag-bm25" in selected_arms:
+        manifest_bm25 = BenchmarkManifest(
+            run_id=args.run_id,
+            arm="rag-bm25",
+            model=ModelRef(
+                model_id=base_model.model_id,
+                revision=base_model.revision,
+                is_local=base_model.is_local,
+            ),
+            seeds=seeds,
+            corpus_hash=corpus_hash,
+            top_k_experts=args.top_k_experts,
+            top_k_tools=args.top_k_tools,
+            router_threshold=args.threshold,
+        )
+        all_traces.extend(
+            run_rag_bm25(manifest_bm25, skills, cases, client, tool_schemas=tool_schemas)
+        )
+
+    if "moe-prompt" in selected_arms:
         manifest_arm2 = BenchmarkManifest(
             run_id=args.run_id,
             arm="moe-prompt",
@@ -339,9 +415,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
             top_k_tools=args.top_k_tools,
             router_threshold=args.threshold,
         )
-        all_traces.extend(run_arm2(manifest_arm2, skills, cases, router, client))
+        all_traces.extend(
+            run_arm2(manifest_arm2, skills, cases, router, client, tool_schemas=tool_schemas)
+        )
 
-    if 3 in selected_arms:
+    if "moe-lora-sft" in selected_arms:
         manifest_arm3 = BenchmarkManifest(
             run_id=args.run_id,
             arm="moe-lora-sft",
@@ -352,9 +430,44 @@ def _cmd_run(args: argparse.Namespace) -> int:
             top_k_tools=args.top_k_tools,
             router_threshold=args.threshold,
         )
-        all_traces.extend(run_arm3(manifest_arm3, skills, cases, router, client))
+        all_traces.extend(
+            run_arm3(
+                manifest_arm3,
+                skills,
+                cases,
+                router,
+                client,
+                tool_schemas=tool_schemas,
+                include_tool_schemas=False,
+                arm_name="moe-lora-sft",
+            )
+        )
 
-    if 4 in selected_arms:
+    if "moe-lora-hybrid" in selected_arms:
+        manifest_arm3b = BenchmarkManifest(
+            run_id=args.run_id,
+            arm="moe-lora-hybrid",
+            model=base_model,
+            seeds=seeds,
+            corpus_hash=corpus_hash,
+            top_k_experts=args.top_k_experts,
+            top_k_tools=args.top_k_tools,
+            router_threshold=args.threshold,
+        )
+        all_traces.extend(
+            run_arm3(
+                manifest_arm3b,
+                skills,
+                cases,
+                router,
+                client,
+                tool_schemas=tool_schemas,
+                include_tool_schemas=True,
+                arm_name="moe-lora-hybrid",
+            )
+        )
+
+    if "moe-lora-rl" in selected_arms:
         rl_adapter_id = args.rl_adapter_id or base_model.adapter_id
         manifest_arm4 = BenchmarkManifest(
             run_id=args.run_id,
@@ -378,6 +491,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 cases,
                 router,
                 client,
+                tool_schemas=tool_schemas,
                 max_turns=args.max_turns,
                 max_worker_summary_chars=args.max_worker_summary_chars,
             )
@@ -498,19 +612,33 @@ def build_parser() -> argparse.ArgumentParser:
     distill_p.add_argument("--lora-r", type=int, default=16, help="LoRA rank r.")
     distill_p.add_argument("--lora-alpha", type=int, default=32, help="LoRA scaling alpha.")
     distill_p.add_argument("--epochs", type=int, default=3, help="Number of SFT epochs.")
+    distill_p.add_argument("--batch-size", type=int, default=4, help="SFT batch size.")
+    distill_p.add_argument("--max-seq-length", type=int, default=2048, help="Max sequence length.")
+    distill_p.add_argument("--dataset", default=None, help="Existing trajectories JSONL path.")
+    distill_p.add_argument("--tool-schemas", default=None, help="Path to tool schemas JSON.")
     distill_p.add_argument("--json", action="store_true", help="Emit JSON output to stdout.")
     distill_p.set_defaults(func=_cmd_distill)
 
     run_p = subparsers.add_parser("run", help="Execute multi-seed benchmark across selected arms.")
     run_p.add_argument("--skills-dir", required=True, help="Root directory containing SKILL.md.")
     run_p.add_argument("--evals", required=True, help="Path to JSON/JSONL eval suite.")
-    run_p.add_argument("--arms", default="1,2", help="Comma-separated arms (1,2,3,4).")
+    run_p.add_argument("--tool-schemas", default=None, help="Path to tool schemas JSON.")
+    run_p.add_argument(
+        "--arms",
+        default="1,2",
+        help="Comma-separated arms (1,1b,2,3,3b,4 or full-prompt/rag-bm25/moe-prompt/...).",
+    )
     run_p.add_argument("--seeds", default="11,29,47", help="Comma-separated integer seeds.")
     run_p.add_argument("--model-id", default=DEFAULT_MODEL_ID, help="Pinned model ID.")
     run_p.add_argument("--revision", default=DEFAULT_REVISION, help="Pinned 40-char commit SHA.")
     run_p.add_argument("--is-local", action="store_true", help="Mark model ref as local.")
-    run_p.add_argument("--adapter-id", default=None, help="Distilled LoRA ID for Arm 3.")
+    run_p.add_argument("--adapter-id", default=None, help="Distilled LoRA ID for Arm 3/3b.")
     run_p.add_argument("--rl-adapter-id", default=None, help="Stage-2 RL LoRA ID for Arm 4.")
+    run_p.add_argument(
+        "--stream-ttft",
+        action="store_true",
+        help="Use SSE streaming to measure first-token TTFT accurately.",
+    )
     run_p.add_argument("--max-turns", type=int, default=3, help="Max rollout turns for Arm 4.")
     run_p.add_argument(
         "--max-worker-summary-chars",

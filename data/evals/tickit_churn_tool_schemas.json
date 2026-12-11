@@ -1,0 +1,21 @@
+{
+  "tools": [
+    {"name": "github_pr_checks", "plugin": "ops-github", "tier": "read", "description": "List CI check runs and statuses for a pull request."},
+    {"name": "github_run_failed_logs", "plugin": "ops-github", "tier": "read", "description": "Fetch failed job logs for a GitHub Actions workflow run."},
+    {"name": "github_pr_view", "plugin": "ops-github", "tier": "read", "description": "Inspect pull request metadata and base branch."},
+    {"name": "github_pr_merge_queue", "plugin": "ops-github", "tier": "write", "description": "Enqueue a verified PR into GitHub merge queue with required checks."},
+    {"name": "github_ruleset_audit", "plugin": "ops-github", "tier": "read", "description": "Audit branch protection rulesets for main and dev branches."},
+    {"name": "vercel_deployment_list", "plugin": "ops-vercel", "tier": "read", "description": "List recent Vercel deployments for a project."},
+    {"name": "vercel_env_rotate", "plugin": "ops-vercel", "tier": "write", "description": "Rotate an encrypted Vercel project environment variable safely."},
+    {"name": "vercel_edge_cache_purge", "plugin": "ops-vercel", "tier": "write", "description": "Invalidate Vercel Edge cache tags for a verified release."},
+    {"name": "aws_ecs_circuit_breaker", "plugin": "ops-aws", "tier": "read", "description": "Inspect ECS deployment circuit breaker rollback telemetry."},
+    {"name": "aws_savings_plan_report", "plugin": "ops-aws", "tier": "read", "description": "Analyze AWS Savings Plan coverage and idle compute commitments."},
+    {"name": "digitalocean_app_autoscale", "plugin": "ops-digitalocean", "tier": "write", "description": "Configure DigitalOcean App Platform autoscaling bounds."},
+    {"name": "digitalocean_dns_caa_audit", "plugin": "ops-digitalocean", "tier": "read", "description": "Verify DNS CAA and TLS issuance records for a domain."},
+    {"name": "memory_snapshot_verify", "plugin": "ops-memory", "tier": "read", "description": "Verify SQLite memory graph integrity and conflict keys."},
+    {"name": "scaffold_drift_report", "plugin": "ops-scaffold", "tier": "read", "description": "Compare repository files against pinned Copier template commit."},
+    {"name": "architecture_drift_diff", "plugin": "ops-architecture", "tier": "read", "description": "Diff implemented modules against ARCHITECTURE.md container list."},
+    {"name": "docs_stale_symbol_scan", "plugin": "ops-docs", "tier": "read", "description": "Scan Markdown docs for removed symbol names or broken links."},
+    {"name": "security_lockfile_audit", "plugin": "ops-security", "tier": "read", "description": "Audit lockfiles and GitHub Actions for unpinned floating refs."}
+  ]
+}
