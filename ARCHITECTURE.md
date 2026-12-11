@@ -1,6 +1,6 @@
 # Skill LoRA Bench architecture
 
-`skill-lora-bench` is a reproducible 3-arm empirical evaluation harness measuring token footprint, time-to-first-token (TTFT), routing F1/recall, and task pass rate across **full-prompt skills**, **Decision-Model (`Clef` / `Jev` / `Gemini Decision 1`) MoE routing + prompt skills**, and **MoE routing + context-distilled Skill-to-LoRA weights** on local open-weight language models.
+`skill-lora-bench` is a reproducible 4-arm empirical evaluation harness measuring token footprint, time-to-first-token (TTFT), routing F1/recall, exploration diversity, and task pass rate across **full-prompt skills**, **Decision-Model (`Clef` / `Jev` / `Gemini Decision 1`) MoE routing + prompt skills**, **MoE routing + offline context-distilled Skill-to-LoRA (`moe-lora-sft`)**, and **LOrE-style Stage-2 multi-turn RL with exploration bonus (`moe-lora-rl`)** on local open-weight language models.
 
 | | |
 |---|---|
@@ -13,10 +13,11 @@
 
 ### In scope
 
-- 3-arm controlled evaluation runner executing identical multi-seed task suites extracted from `tickit` (`evals/`) and `SKILL.md` corpora:
+- 4-arm controlled evaluation runner executing identical multi-seed task suites extracted from `tickit` (`evals/`) and `SKILL.md` corpora:
   - **Arm 1 (`full-prompt`)**: injects full `SKILL.md` rules and MCP schemas directly into the system prompt.
   - **Arm 2 (`moe-prompt`)**: invokes `litemcp serve` (`POST /route` / `/mcp/_router`) with `Clef` or lexical Decision-Model gating to inject only top-$k$ activated skills and lazy-loaded tool schemas.
-  - **Arm 3 (`moe-lora`)**: pairs Decision-Model MoE routing with offline context-distilled LoRA adapters (`peft` + `transformers`) encoding stable behavioral and core engineering habits into model weights, keeping volatile CLI flags and deterministic hooks in context/runtime.
+  - **Arm 3 (`moe-lora-sft`)**: pairs Decision-Model MoE routing with offline context-distilled LoRA adapters (`peft` + `transformers`) encoding stable behavioral and core engineering habits into model weights, keeping volatile CLI flags and deterministic hooks in context/runtime.
+  - **Arm 4 (`moe-lora-rl`)**: applies LOrE-style Stage-2 multi-turn RL (`MT-GRPO` turn-level credit assignment + explicit exploration bonus) on top of Arm 3's SFT LoRA so small orchestrator models (7B–27B) dispatch parallel sub-tasks with compact worker summaries instead of suffering exploration contraction, optionally feeding SEAL-style verifier-grounded failure cases back into training.
 - Multi-seed experiment orchestration (`seeds = [11, 29, 47]`), statistical aggregation (mean, standard deviation, paired delta vs. Arm 1), and JSON/Markdown scorecard emission.
 - Offline LoRA training pipeline (`distill`) converting curated `(prompt, skill_trace, target_behavior)` datasets into rank-$r$ LoRA adapters without catastrophic forgetting on general coding benchmarks.
 
@@ -48,12 +49,13 @@
 | ID | Requirement | Actor | Priority |
 |---|---|---|---|
 | FR-01 | Load `SKILL.md` corpora and `tickit` policy/contract eval fixtures into typed benchmark cases | Researcher | Must |
-| FR-02 | Execute Arm 1 (`full-prompt`), Arm 2 (`moe-prompt`), and Arm 3 (`moe-lora`) under identical seed and temperature settings | Researcher | Must |
+| FR-02 | Execute Arm 1 (`full-prompt`), Arm 2 (`moe-prompt`), Arm 3 (`moe-lora-sft`), and Arm 4 (`moe-lora-rl`) under identical seed and temperature settings | Researcher | Must |
 | FR-03 | Query `litemcp serve` (`POST /route`) or an in-process `Clef`/`Decision` adapter to record Tier-1/Tier-2 expert gating scores | Runner | Must |
 | FR-04 | Distill stable core skills into rank-$r$ LoRA adapters via `peft` + `transformers` using synthetic + real teacher trajectories | Trainer | Must |
 | FR-05 | Serve base open-weight models and dynamically hot-swapped LoRA adapters via `vLLM` OpenAI-compatible API | Serving Engine | Must |
 | FR-06 | Compute per-arm token footprint, TTFT, total latency, routing precision/recall/F1, and pass rate across >= 3 seeds | Evaluator | Must |
 | FR-07 | Emit reproducible JSON + Markdown comparison reports and flag failing/regressing arms deterministically | Evaluator | Must |
+| FR-08 | Train Stage-2 multi-turn RL orchestration LoRAs via `TRL` (`MT-GRPO` + exploration bonus + SEAL verifier-grounded failure replay) over `litemcp` tool/worker rollouts | Trainer | Should |
 
 ### Non-functional
 
@@ -64,6 +66,7 @@
 | NFR-03 | Latency | Router + adapter selection overhead per turn stays below threshold | <= 250 ms p95 routing + adapter selection overhead | `metrics.router_latency_ms` |
 | NFR-04 | Security | Reject unpinned remote Hugging Face model refs without revision SHA; never log API keys or tokens | 0 unpinned remote model refs or secret leaks in logs | `ruff` (`S` rules) + `tests/test_security.py` |
 | NFR-05 | Maintainability | Strict Ruff lint/format, `ty` static types, and >= 85% branch coverage on core non-GPU modules | 0 lint/type errors and passing coverage threshold | `uv run pytest` |
+| NFR-06 | Exploration | Sustain non-redundant multi-turn exploration (unique valid tool/strategy branches per task) in Arm 4 vs. Arm 3 | >= 1.5x unique valid branches explored on multi-step evals | `metrics.exploration_diversity` |
 
 ## 3. Use cases
 
@@ -90,7 +93,7 @@ flowchart LR
 |---|---|---|---|---|---|---|
 | UC-01 | Load corpus and eval cases | Researcher / CI | Runs `skill-lora-bench prepare` | Parses `SKILL.md` frontmatter and eval fixtures, validates schemas, writes split manifest | Fails fast on malformed fixture schema | FR-01, NFR-01 |
 | UC-02 | Distill skill LoRA adapter | Researcher | Runs `skill-lora-bench distill` | Generates context-distillation pairs from teacher traces, trains `peft` LoRA adapter, saves pinned adapter manifest | Dry-run mode validates config without GPU | FR-04, NFR-01, NFR-04 |
-| UC-03 | Run 3-arm multi-seed benchmark | Researcher | Runs `skill-lora-bench run` | Loops over seeds `[11, 29, 47]` across Arms 1–3, queries `litemcp` router and `vLLM`, records metrics | Runs mock provider in CPU CI | FR-02, FR-03, FR-05, NFR-03 |
+| UC-03 | Run 4-arm multi-seed benchmark | Researcher | Runs `skill-lora-bench run` | Loops over seeds `[11, 29, 47]` across Arms 1–4, queries `litemcp` router and `vLLM`, records metrics | Runs mock provider in CPU CI | FR-02, FR-03, FR-05, FR-08, NFR-03, NFR-06 |
 | UC-04 | Compare and export scorecards | Researcher | Runs `skill-lora-bench report` | Aggregates multi-seed metrics, computes paired deltas vs. Arm 1, emits JSON + Markdown summary | Exits non-zero when `--fail-on-regression` triggers | FR-06, FR-07, NFR-02 |
 
 ## 4. System context
@@ -290,11 +293,16 @@ erDiagram
 | `transformers` (`huggingface/transformers`) | Model loading, tokenization, and distillation trainer | Pinned in `uv.lock` (`gpu` extra) | Apache-2.0 | 6.4 (2026-08) | Adopt | Standard open-weight transformer runtime and tokenizer |
 | `peft` (`huggingface/peft`) | Parameter-efficient LoRA adapter training and checkpoint format | Pinned in `uv.lock` (`gpu` extra) | Apache-2.0 | N/A | Adopt | De facto LoRA standard compatible with `vLLM` multi-LoRA serving |
 | `vllm` (`vllm-project/vllm`) | Open-weight inference with dynamic multi-LoRA adapter hot-swapping | Pinned in `uv.lock` (`gpu` extra) | Apache-2.0 | N/A | Adopt | High-throughput serving with native LoRA adapter switching and TTFT telemetry |
-| `litemcp` (`mujakayadan/litemcp`) | 2-tier Decision-Model MoE MCP router (`POST /route`, `/mcp/_router`) | `>= 0.6.0` | MIT | N/A | Adopt | Zero-dep local MoE gateway over `Clef`/`Jev`/`Gemini Decision 1` |
+| `litemcp` (`mujakayadan/litemcp`) | 2-tier Decision-Model MoE MCP router (`POST /route`, `/mcp/_router`) | `>= 0.7.0` | MIT | N/A | Adopt | Zero-dep local MoE gateway over `Clef`/`Jev`/`Gemini Decision 1` |
+| `trl` (`huggingface/trl`) | Single-GPU SFT, GRPO, and multi-turn RL post-training over LoRA | Pinned in `uv.lock` (`gpu` extra) | Apache-2.0 | N/A | Adopt | Clean HF-native LoRA RL loop for Stage-2 `MT-GRPO` orchestration training (`ADR-0004`) |
+| `verl` (`volcengine/verl`) | Distributed HybridFlow multi-turn agent RL (`PPO`/`GRPO`) | N/A | Apache-2.0 | 6.1 (2026-01; Vulnerabilities 0/10) | Trial | Reserve for multi-GPU scaling after single-GPU `TRL` baseline passes; audit CVEs before adoption |
 | `Doc-to-LoRA` / hypernetwork weights | Single-forward-pass hypernetwork LoRA generation | Research prototype | Various | N/A | Reject (for M1–M3) | High training complexity; offline context distillation establishes baseline first (`ADR-0003`) |
 
 | Exemplar | What this design takes from it | License |
 |---|---|---|
+| CMU `LOrE` (`IanYHWu/LOrE`, `arXiv:2612.13552`) | Two-stage orchestration training (midtraining + multi-turn RL with exploration bonus) and compact worker summaries to prevent exploration contraction | Research |
+| `MT-GRPO` & `M-GRPO` (2025–2026) | Turn-level credit assignment across multi-turn tool rollouts and hierarchical orchestrator-worker reward alignment | Research |
+| MIT `SEAL` (Self-Adapting LLMs) | Verifier-grounded failure diagnostics converted into targeted synthetic SFT/LoRA self-edits | Research |
 | Sakana AI *Text-to-LoRA / Doc-to-LoRA* | Context distillation objective (matching teacher prompt-conditioned distribution with empty skill context) | Research |
 | Cloudflare `Clef` & `litemcp` MoE Router | Single-prefill calibrated decision scoring for sparse Tier-1/Tier-2 expert gating | MIT / Open Weights |
 
@@ -303,8 +311,9 @@ erDiagram
 | ADR | Decision | Status |
 |---|---|---|
 | [0001](docs/adr/0001-record-architecture-decisions.md) | Record architecture decisions under `docs/adr/` | Accepted |
-| [0002](docs/adr/0002-three-arm-evaluation-protocol.md) | Standardize 3-arm multi-seed evaluation protocol (`full-prompt`, `moe-prompt`, `moe-lora`) | Accepted |
+| [0002](docs/adr/0002-three-arm-evaluation-protocol.md) | Standardize 4-arm multi-seed evaluation protocol (`full-prompt`, `moe-prompt`, `moe-lora-sft`, `moe-lora-rl`) | Accepted |
 | [0003](docs/adr/0003-context-distillation-vs-hypernetwork-lora.md) | Start Arm 3 with offline context-distilled LoRAs before hypernetworks | Accepted |
+| [0004](docs/adr/0004-two-stage-orchestration-rl-and-exploration-bonus.md) | Add Stage-2 multi-turn RL (`MT-GRPO` + exploration bonus + compact worker summaries) as Arm 4 | Accepted |
 
 ## 18. Risks
 
