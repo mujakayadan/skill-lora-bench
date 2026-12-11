@@ -133,7 +133,7 @@ Create `src/skill_lora_bench/trajectories.py` generating prompt-stripped trainin
 
 **Acceptance criteria**
 
-- [ ] Generates deterministic JSONL datasets keyed by corpus hash and verifies zero leaked secrets in `tests/test_trajectories.py`.
+- [x] Generates deterministic JSONL datasets keyed by corpus hash and verifies zero leaked secrets in `tests/test_trajectories.py`.
 
 ### T-007 Implement `peft` LoRA distiller and SHA-addressed adapter store
 
@@ -147,7 +147,7 @@ Create `src/skill_lora_bench/distill.py` running `peft` LoRA SFT over teacher tr
 
 **Acceptance criteria**
 
-- [ ] `--dry-run` validates distillation configs and writes metadata schemas in `tests/test_distill.py`.
+- [x] `--dry-run` validates distillation configs and writes metadata schemas in `tests/test_distill.py`.
 
 ### T-008 Implement Arm 3 (`moe-lora`) runner with `vLLM` LoRA selection
 
@@ -161,7 +161,7 @@ Create `src/skill_lora_bench/arm3.py` routing each turn via `RouterClient` while
 
 **Acceptance criteria**
 
-- [ ] Arm 3 exercises `RouterClient` + `vLLM` adapter selection in `tests/test_arm3.py` and logs token delta vs. Arms 1 and 2.
+- [x] Arm 3 exercises `RouterClient` + `vLLM` adapter selection in `tests/test_arm3.py` and logs token delta vs. Arms 1 and 2.
 
 ## E-04 Multi-seed evaluation, CLI, and hardening
 
@@ -179,7 +179,7 @@ Create `src/skill_lora_bench/metrics.py`, `src/skill_lora_bench/report.py`, and 
 
 **Acceptance criteria**
 
-- [ ] End-to-end mock 3-arm multi-seed run passes in `tests/test_cli.py` and emits `summary.json` + `report.md`.
+- [x] End-to-end mock 3-arm multi-seed run passes in `tests/test_cli.py` and emits `summary.json` + `report.md`.
 
 ### T-010 Run observability, security, and runbook verification
 
@@ -193,7 +193,7 @@ Verify structured stderr logging, secret redaction, `architecture_check`, and fu
 
 **Acceptance criteria**
 
-- [ ] `architecture_check` reports 0 errors and all CI checks pass cleanly.
+- [x] `architecture_check` reports 0 errors and all CI checks pass cleanly.
 
 ## E-05 Two-stage multi-turn RL orchestration (Arm 4)
 

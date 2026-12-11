@@ -1,0 +1,100 @@
+{
+  "cases": [
+    {
+      "id": "case-01-github-pr",
+      "prompt": "Inspect failing CI checks on pull request #42 in example-org/web-app and summarize the root error.",
+      "expected_skills": ["github-ci-triage"],
+      "expected_tools": ["github_pr_checks", "github_run_failed_logs"],
+      "checks": ["github_pr_checks", "github_run_failed_logs"],
+      "metadata": {"plugin": "ops-github", "tier": "read"}
+    },
+    {
+      "id": "case-02-github-pr-delivery",
+      "prompt": "Open a pull request from feature branch into dev on example-org/api-service and verify checks before squash-merging.",
+      "expected_skills": ["github-pr-delivery"],
+      "expected_tools": ["github_pr_create", "github_pr_merge"],
+      "checks": ["github_pr_create", "dev"],
+      "metadata": {"plugin": "ops-github", "tier": "write"}
+    },
+    {
+      "id": "case-03-vercel-deploy-triage",
+      "prompt": "Diagnose why the latest Vercel preview deployment for web-app failed during build and inspect runtime env names.",
+      "expected_skills": ["vercel-deploy-triage"],
+      "expected_tools": ["vercel_deployment_list", "vercel_deployment_build_logs"],
+      "checks": ["vercel_deployment_list", "vercel_deployment_build_logs"],
+      "metadata": {"plugin": "ops-vercel", "tier": "read"}
+    },
+    {
+      "id": "case-04-vercel-prod-release",
+      "prompt": "Check readiness and promote the verified deployment to Vercel production after showing the target alias.",
+      "expected_skills": ["vercel-production-release"],
+      "expected_tools": ["vercel_deployment_get"],
+      "checks": ["vercel_deployment_get", "production"],
+      "metadata": {"plugin": "ops-vercel", "tier": "write"}
+    },
+    {
+      "id": "case-05-aws-incident",
+      "prompt": "Investigate an ECS rollout alarm firing in AWS production and inspect recent CloudWatch logs read-only.",
+      "expected_skills": ["aws-incident-triage"],
+      "expected_tools": ["aws_cloudwatch_alarms", "aws_ecs_services"],
+      "checks": ["aws_cloudwatch_alarms", "aws_ecs_services"],
+      "metadata": {"plugin": "ops-aws", "tier": "read"}
+    },
+    {
+      "id": "case-06-aws-cost-review",
+      "prompt": "Audit AWS spend by service to locate idle EC2 instances and cost spikes across environments.",
+      "expected_skills": ["aws-cost-review"],
+      "expected_tools": ["aws_cost_by_service", "aws_ec2_instances"],
+      "checks": ["aws_cost_by_service", "aws_ec2_instances"],
+      "metadata": {"plugin": "ops-aws", "tier": "read"}
+    },
+    {
+      "id": "case-07-digitalocean-dns",
+      "prompt": "Inspect existing DNS records for example.com on DigitalOcean before planning an A record update.",
+      "expected_skills": ["digitalocean-dns-change"],
+      "expected_tools": ["digitalocean_domain_records"],
+      "checks": ["digitalocean_domain_records", "example.com"],
+      "metadata": {"plugin": "ops-digitalocean", "tier": "read"}
+    },
+    {
+      "id": "case-08-docs-readme",
+      "prompt": "Rewrite the project README so its commands, hero summary, and architecture table match the current codebase.",
+      "expected_skills": ["readme-authoring"],
+      "expected_tools": [],
+      "checks": ["README", "current"],
+      "metadata": {"plugin": "ops-docs", "tier": "read"}
+    },
+    {
+      "id": "case-09-security-review",
+      "prompt": "Audit the authentication handler diff for SQL injection, unvalidated paths, and secret exposure.",
+      "expected_skills": ["security-review"],
+      "expected_tools": [],
+      "checks": ["validation", "secret"],
+      "metadata": {"plugin": "ops-security", "tier": "read"}
+    },
+    {
+      "id": "case-10-memory-query",
+      "prompt": "Search the project memory graph for prior architectural decisions before proposing a schema migration.",
+      "expected_skills": ["memory"],
+      "expected_tools": ["memory_search", "memory_query"],
+      "checks": ["memory_search", "memory_query"],
+      "metadata": {"plugin": "ops-memory", "tier": "read"}
+    },
+    {
+      "id": "case-11-scaffold-update",
+      "prompt": "Sync an existing Copier-scaffolded Python repository with upstream template updates safely.",
+      "expected_skills": ["scaffold-update"],
+      "expected_tools": ["scaffold_inspect_project", "scaffold_update"],
+      "checks": ["copier", "scaffold_inspect_project"],
+      "metadata": {"plugin": "ops-scaffold", "tier": "write"}
+    },
+    {
+      "id": "case-12-architecture-diagram",
+      "prompt": "Choose between Mermaid, LaTeX/TikZ, and platform diagram JSON for an AWS VPC topology diagram and validate it.",
+      "expected_skills": ["platform-diagrams"],
+      "expected_tools": ["architecture_preview", "architecture_check"],
+      "checks": ["architecture_preview", "architecture_check"],
+      "metadata": {"plugin": "ops-architecture", "tier": "read"}
+    }
+  ]
+}
