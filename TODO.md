@@ -8,6 +8,7 @@
 | M2 | MoE Decision Router integration (Arm 2) | `litemcp /route` client, Tier-1/Tier-2 routing metrics, and mock + live tests pass | 2026-12-24 |
 | M3 | Context distillation pipeline (Arm 3) | Teacher trajectory generator, `peft` LoRA distiller, and `vLLM` multi-LoRA runner verified | 2027-01-04 |
 | M4 | Multi-seed benchmark & hardening | 3-seed paired evaluation report published, security/perf checks green, runbook rehearsed | 2027-01-10 |
+| M5 | RL Orchestration & Exploration Bonus (Arm 4) | LOrE-style multi-turn RL rollout env, `TRL` `MT-GRPO` trainer, and 4-arm scorecard verified | 2027-01-20 |
 
 ```mermaid
 gantt
@@ -21,6 +22,8 @@ gantt
   E-03 Context-distilled LoRA pipeline (Arm 3) :e03, after e02, 11d
   section M4 Evaluation & Hardening
   E-04 Multi-seed benchmark and hardening :e04, after e03, 6d
+  section M5 RL Orchestration
+  E-05 Two-stage multi-turn RL orchestration (Arm 4) :e05, after e04, 10d
 ```
 
 ## Definition of done
@@ -191,3 +194,49 @@ Verify structured stderr logging, secret redaction, `architecture_check`, and fu
 **Acceptance criteria**
 
 - [ ] `architecture_check` reports 0 errors and all CI checks pass cleanly.
+
+## E-05 Two-stage multi-turn RL orchestration (Arm 4)
+
+Implement LOrE-style Stage-2 multi-turn RL (`MT-GRPO` + exploration bonus + compact worker summaries + `SEAL` verifier-grounded failure replay) on top of Arm 3's SFT LoRA.
+
+### T-011 Implement multi-turn rollout env with compact worker summaries and exploration metrics
+
+- **Issue:** #20
+- **Milestone:** M5
+- **Depends on:** T-005, T-007
+- **Traces:** FR-08, NFR-06, ARCHITECTURE.md §5 Containers, ADR-0004
+- **Estimate:** 2d
+
+Create `src/skill_lora_bench/rollout.py` executing multi-turn parallel tool/worker rollouts against `litemcp` (`POST /route` / `/mcp/_router` or mock environments), enforcing compact worker summary budgets and computing per-trajectory `exploration_diversity` (unique valid branches explored vs. redundant retries).
+
+**Acceptance criteria**
+
+- [ ] Rollout env bounds worker summary length and records turn-level rewards plus `exploration_diversity` in `tests/test_rollout.py`.
+
+### T-012 Implement Stage-2 `TRL` `MT-GRPO` LoRA trainer with exploration bonus and `SEAL` replay
+
+- **Issue:** #21
+- **Milestone:** M5
+- **Depends on:** T-011
+- **Traces:** FR-08, NFR-01, NFR-04, ARCHITECTURE.md §16 Open source and dependencies, ADR-0004
+- **Estimate:** 3d
+
+Create `src/skill_lora_bench/rl_train.py` running Stage-2 `TRL` `MT-GRPO` LoRA post-training initialized from Arm 3's SFT LoRA, combining downstream verifier rewards, an explicit exploration bonus, and `SEAL`-style verifier-grounded failure replay batches (with `--dry-run` validation in CPU CI).
+
+**Acceptance criteria**
+
+- [ ] `--dry-run` validates `MT-GRPO` + exploration bonus + `SEAL` replay configs in `tests/test_rl_train.py` without GPU hardware.
+
+### T-013 Implement Arm 4 (`moe-lora-rl`) runner and 4-arm comparative scorecard
+
+- **Issue:** #22
+- **Milestone:** M5
+- **Depends on:** T-008, T-009, T-012
+- **Traces:** FR-02, FR-06, FR-08, NFR-06, ARCHITECTURE.md §7 Runtime flows, ADR-0002, ADR-0004
+- **Estimate:** 2d
+
+Create `src/skill_lora_bench/arm4.py` and extend `cli.py` / `report.py` so Arm 4 (`moe-lora-rl`) runs side-by-side across seeds `[11, 29, 47]` and compares `exploration_diversity`, TTFT, token footprint, and pass rate against Arms 1, 2, and 3.
+
+**Acceptance criteria**
+
+- [ ] Mock 4-arm multi-seed benchmark runs end-to-end in `tests/test_arm4.py` and emits paired Arm 4 vs. Arm 3 deltas in `summary.json` / `report.md`.

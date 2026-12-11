@@ -1,13 +1,13 @@
 <h1 align="center">skill-lora-bench</h1>
 
 <p align="center">
-  <em>3-arm empirical benchmark · Decision-Model MoE routing · Context-distilled Skill-to-LoRA weights</em>
+  <em>4-arm empirical benchmark · Decision-Model MoE routing · Skill-to-LoRA distillation &amp; LOrE orchestration RL</em>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-%3E%3D3.13-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python >= 3.13" />
   <img src="https://img.shields.io/badge/uv-managed-1A1B27?style=for-the-badge" alt="Managed with uv" />
-  <img src="https://img.shields.io/badge/Experiment-3--Arm_Protocol-30A2FF?style=for-the-badge" alt="3-Arm Protocol" />
+  <img src="https://img.shields.io/badge/Experiment-4--Arm_Protocol-30A2FF?style=for-the-badge" alt="4-Arm Protocol" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-FE428E?style=for-the-badge" alt="MIT License" />
   </a>
@@ -15,17 +15,18 @@
 
 ---
 
-Stuffing every `SKILL.md` guide and MCP tool schema into every agent turn burns input tokens, slows down time-to-first-token (TTFT), and degrades tool selection. Two complementary ideas fix different parts of that bottleneck: routing only the active MCP experts and tools per turn with a single-prefill Decision Model (`Clef`, `Jev`, or `Gemini Decision 1`), and distilling stable behavioral habits directly into LoRA adapter weights (`peft` + `transformers`).
+Stuffing every `SKILL.md` guide and MCP tool schema into every turn burns input tokens, slows down time-to-first-token (TTFT), and degrades tool selection. Even worse, long chains of thought suffer from **exploration contraction**: models spend extra compute refining paths they already tried instead of delegating distinct directions.
 
-`skill-lora-bench` isolates both effects cleanly across a controlled three-arm, multi-seed (`[11, 29, 47]`) evaluation suite built on open-weight models served via `vLLM` and routed through [litemcp](https://github.com/mujakayadan/litemcp).
+`skill-lora-bench` isolates four mechanisms across a controlled multi-seed (`[11, 29, 47]`) evaluation suite on open-weight models (`vLLM`) routed through [litemcp](https://github.com/mujakayadan/litemcp), combining **Decision-Model MoE routing** (`Clef`, `Jev`, `Gemini Decision 1`), **context-distilled SFT LoRA** (`peft`), and **LOrE-style Stage-2 multi-turn RL** (`TRL` `MT-GRPO` with an exploration bonus, compact worker summaries, and `SEAL` failure replay).
 
-## Why three arms?
+## Why four arms?
 
-| Arm | Skills delivery | MCP tool schemas | What it isolates |
+| Arm | Skills &amp; policy delivery | MCP tool schemas | What it isolates |
 | --- | --- | --- | --- |
 | **Arm 1 (`full-prompt`)** | Full `SKILL.md` corpus in prompt | All server schemas in context | Baseline token cost, TTFT, and pass rate |
 | **Arm 2 (`moe-prompt`)** | Activated skills only | Top-k schemas via `litemcp /route` | Gains from 2-tier Decision-Model MoE gating |
-| **Arm 3 (`moe-lora`)** | Core habits distilled into LoRA | Dynamic/volatile schemas via `/route` | Gains from moving stable skills into weights |
+| **Arm 3 (`moe-lora-sft`)** | Core habits distilled into SFT LoRA | Dynamic/volatile schemas via `/route` | Gains from moving static skills into weights |
+| **Arm 4 (`moe-lora-rl`)** | Stage-2 `MT-GRPO` LoRA + exploration bonus | Top-k schemas + compact worker summaries | Gains from curing exploration contraction (`LOrE`) |
 
 ## How it works
 
@@ -33,10 +34,11 @@ Stuffing every `SKILL.md` guide and MCP tool schema into every agent turn burns 
 flowchart LR
   C["SKILL.md & Eval Suite"] --> R["Multi-Seed Runner (seeds 11, 29, 47)"]
   R -->|"Arm 1: full context"| V["vLLM Server"]
-  R -->|"Arm 2 & 3: POST /route"| L["litemcp serve (Clef / Decision Gate)"]
+  R -->|"Arm 2-4: POST /route"| L["litemcp serve (Clef / Decision Gate)"]
   L -->|"Top-k experts & schemas"| R
-  D["Teacher Trajectories + PEFT"] -->|"Arm 3: SHA-pinned LoRA"| V
-  V --> M["Metrics & Scorecard (TTFT · Tokens · F1 · Pass Rate)"]
+  D["Teacher Trajectories + PEFT (Arm 3 SFT)"] -->|"Base LoRA"| RL["TRL MT-GRPO + Exploration Bonus (Arm 4 RL)"]
+  RL -->|"SHA-pinned LoRA"| V
+  V --> M["Metrics & Scorecard (TTFT · Tokens · F1 · Diversity · Pass Rate)"]
 ```
 
 ## Architecture & planned modules
@@ -56,19 +58,19 @@ flowchart LR
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>Corpus &amp; multi-seed runner</h3>
-      <p>Parses <code>SKILL.md</code> frontmatter and labeled eval fixtures into immutable cases, then runs Arms 1, 2, and 3 across fixed random seeds with mock CI transports.</p>
-      <p><code>src/skill_lora_bench/corpus.py</code> · <a href="TODO.md#t-001-implement-corpus-and-eval-fixture-loader">T-001..T-008</a></p>
+      <h3>Two-stage LOrE RL &amp; rollout env</h3>
+      <p>Runs Stage-2 <code>TRL</code> <code>MT-GRPO</code> over multi-turn tool/worker rollouts with an exploration diversity bonus, compact worker summaries, and <code>SEAL</code> failure replay.</p>
+      <p><code>src/skill_lora_bench/rl_train.py</code> · <a href="TODO.md#t-011-implement-multi-turn-rollout-env-with-compact-worker-summaries-and-exploration-metrics">T-011..T-013</a></p>
     </td>
     <td width="50%" valign="top">
       <h3>Paired scorecard reporter</h3>
-      <p>Aggregates prompt tokens, TTFT, routing precision/recall/F1, and pass-rate deltas against Arm 1 into reproducible JSON and Markdown reports.</p>
+      <p>Aggregates prompt tokens, TTFT, routing precision/recall/F1, exploration diversity, and pass-rate deltas across seeds into reproducible JSON and Markdown reports.</p>
       <p><code>src/skill_lora_bench/report.py</code> · <a href="TODO.md#t-009-implement-multi-seed-aggregator-cli-and-scorecard-reporter">T-009</a></p>
     </td>
   </tr>
 </table>
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [TODO.md](TODO.md), [docs/runbook.md](docs/runbook.md), and the [ADRs](docs/adr/0001-record-architecture-decisions.md) for the full system design and delivery plan.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [TODO.md](TODO.md), [docs/runbook.md](docs/runbook.md), and the [ADRs](docs/adr/0001-record-architecture-decisions.md) for the full system design, SOTA exemplars (`LOrE`, `MT-GRPO`, `M-GRPO`, `SEAL`, `Doc-to-LoRA`, `Clef`), and delivery plan.
 
 ## Development
 
