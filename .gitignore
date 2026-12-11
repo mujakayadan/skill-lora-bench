@@ -11,6 +11,10 @@ htmlcov/
 .ruff_cache/
 .env
 .litemcp/dispatch-*.json
+results/
+adapters/
+runs/
+data/processed/
 *.db
 *.sqlite3
 .DS_Store
