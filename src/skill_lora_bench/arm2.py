@@ -103,6 +103,13 @@ def _is_hook_tool_name(name: str | None) -> bool:
     return lowered.startswith(("litemcp_hook", "litemcp-hook", "hooks_"))
 
 
+def _skill_matches_activated_experts(skill: SkillDoc, activated_experts: set[str]) -> bool:
+    if skill.name in activated_experts or skill.plugin in activated_experts:
+        return True
+    plugin_prefix = f"{skill.plugin}-"
+    return any(expert.startswith(plugin_prefix) for expert in activated_experts)
+
+
 def _select_skills_and_schemas(
     route_response: RouteResponse,
     skills: Sequence[SkillDoc],
@@ -114,7 +121,8 @@ def _select_skills_and_schemas(
     selected_skills = [
         _strip_litemcp_hooks_lines(skill)
         for skill in skills
-        if skill.name in activated_expert_set and not _is_deterministic_hook_skill(skill)
+        if _skill_matches_activated_experts(skill, activated_expert_set)
+        and not _is_deterministic_hook_skill(skill)
     ]
 
     candidate_schemas: Sequence[dict[str, object]]

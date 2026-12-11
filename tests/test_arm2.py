@@ -299,3 +299,51 @@ def test_arm2_filters_explicit_hook_skill_and_uses_fallback_tool_schemas() -> No
     assert "gh_pr_view" in prompts[0]
     assert "litemcp_hook_guard" not in prompts[0]
     assert "block-no-verify" not in prompts[0]
+
+
+def test_arm2_matches_plugin_prefix_experts() -> None:
+    skills = [
+        SkillDoc(
+            name="github-pr-delivery",
+            description="Open and merge PRs.",
+            body="Always open draft PRs targeting dev.",
+            plugin="ops-github",
+            relative_path="plugins/ops-github/skills/github-pr-delivery/SKILL.md",
+            content_sha256="a" * 64,
+        )
+    ]
+    cases = [
+        EvalCase(
+            case_id="case-plugin-prefix",
+            prompt="Open PR targeting dev",
+            expected_skills=("github-pr-delivery",),
+            expected_tools=("github_pr_create",),
+        )
+    ]
+    router = MockRouterClient(
+        experts=[
+            MockExpert(
+                skill_name="ops-github-write",
+                description="Open PR targeting dev",
+                tools=("github_pr_create",),
+            )
+        ]
+    )
+    prompts: list[str] = []
+
+    def handler(req: InferenceRequest) -> str:
+        prompts.append(req.system_prompt)
+        return "draft PR targeting dev"
+
+    manifest = BenchmarkManifest(
+        run_id="run-plugin-prefix",
+        arm="moe-prompt",
+        model=ModelRef(model_id="Qwen/Qwen2.5-7B-Instruct", revision=VALID_SHA),
+        seeds=(11,),
+        corpus_hash="d" * 64,
+        top_k_experts=1,
+        router_threshold=0.1,
+    )
+    traces = run_arm2(manifest, skills, cases, router, MockInferenceTransport(handler=handler))
+    assert len(traces) == 1
+    assert "github-pr-delivery" in prompts[0]
