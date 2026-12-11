@@ -16,6 +16,9 @@ classifiers = [
 dependencies = [
 ]
 
+[project.scripts]
+skill-lora-bench = "skill_lora_bench.cli:main"
+
 [project.optional-dependencies]
 gpu = [
     "torch>=2.6.0",

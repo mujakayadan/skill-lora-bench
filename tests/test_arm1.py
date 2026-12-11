@@ -113,6 +113,9 @@ def test_openai_client_timings_fallback_and_env_resolution(
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            if content_length > 0:
+                self.rfile.read(content_length)
             seen_auth.append(self.headers.get("Authorization"))
             response_body = json.dumps(
                 {
@@ -153,6 +156,9 @@ def test_openai_client_redacts_secret_on_http_error_and_timeout(
 
     class ErrorHandler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            if content_length > 0:
+                self.rfile.read(content_length)
             body = f"upstream rejected Bearer {secret_val}".encode()
             self.send_response(502)
             self.send_header("Content-Length", str(len(body)))
