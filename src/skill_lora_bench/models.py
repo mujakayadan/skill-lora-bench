@@ -165,6 +165,19 @@ def _optional_float(
     return _validate_float(data[key], field, min_value=min_value, max_value=max_value)
 
 
+def _optional_nullable_float(
+    data: Mapping[str, object],
+    key: str,
+    field: str,
+    *,
+    min_value: float | None = None,
+    max_value: float | None = None,
+) -> float | None:
+    if key not in data or data[key] is None:
+        return None
+    return _validate_float(data[key], field, min_value=min_value, max_value=max_value)
+
+
 def _validate_float(
     value: object,
     field: str,
@@ -533,6 +546,7 @@ class RunTrace:
     passed: bool
     routing: RoutingMetrics | None = None
     system_prompt_sha256: str = ""
+    exploration_diversity: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable dictionary representation."""
@@ -551,6 +565,7 @@ class RunTrace:
             "passed": self.passed,
             "routing": self.routing.to_dict() if self.routing is not None else None,
             "system_prompt_sha256": self.system_prompt_sha256,
+            "exploration_diversity": self.exploration_diversity,
         }
 
     @classmethod
@@ -587,5 +602,11 @@ class RunTrace:
             routing=routing,
             system_prompt_sha256=_optional_str(
                 mapping, "system_prompt_sha256", "trace.system_prompt_sha256"
+            ),
+            exploration_diversity=_optional_nullable_float(
+                mapping,
+                "exploration_diversity",
+                "trace.exploration_diversity",
+                min_value=0.0,
             ),
         )
