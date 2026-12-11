@@ -31,8 +31,8 @@ def render_markdown_report(summary: BenchmarkSummary) -> str:
             "",
             "## Per-arm results",
             "",
-            "| Arm | Seeds | Traces | Pass rate (mean ± std) | Input tokens (mean ± std) | TTFT ms (mean ± std) | Routing F1 | Router p95 ms | Exploration diversity |",
-            "|---|---|---|---:|---:|---:|---:|---:|---:|",
+            "| Arm | Seeds | Traces | Pass rate (mean ± std) | Input tokens (mean ± std) | TTFT ms (mean ± std) | Routing F1 | Router p95 ms | Policy violation | Exploration diversity |",
+            "|---|---|---|---:|---:|---:|---:|---:|---:|---:|",
         ]
     )
 
@@ -45,6 +45,7 @@ def render_markdown_report(summary: BenchmarkSummary) -> str:
             f"{item.ttft_ms_mean:.2f} ± {item.ttft_ms_std:.2f} | "
             f"{_fmt_opt(item.routing_f1_mean)} | "
             f"{_fmt_opt(item.router_latency_ms_p95, precision=2)} | "
+            f"{_fmt_opt(item.policy_violation_rate)} | "
             f"{_fmt_opt(item.exploration_diversity_mean)} |"
         )
 
@@ -70,7 +71,7 @@ def render_markdown_report(summary: BenchmarkSummary) -> str:
         lines.extend(
             [
                 "",
-                "## Arm 4 (`moe-lora-rl`) vs. Arm 3 (`moe-lora-sft`)",
+                f"## Arm 4 (`moe-lora-rl`) vs. Arm 3 (`{d43.baseline_arm}`)",
                 "",
                 "| Pass rate delta | Input token reduction | TTFT reduction | Exploration diversity ratio |",
                 "|---:|---:|---:|---:|",

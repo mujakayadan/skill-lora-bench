@@ -347,3 +347,61 @@ def test_arm1_rejects_unpinned_model_revision() -> None:
     )
     with pytest.raises(ValueError, match="40-character lowercase hex commit SHA"):
         run_arm1(manifest, (), (), MockInferenceTransport())
+
+
+def test_openai_client_streaming_captures_real_ttft_and_usage() -> None:
+    captured_body: dict[str, object] = {}
+
+    class StreamHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+            captured_body.update(json.loads(raw))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+
+            time.sleep(0.03)
+            chunk1 = json.dumps(
+                {
+                    "model": "qwen-stream",
+                    "choices": [{"delta": {"content": "hello "}}],
+                }
+            )
+            self.wfile.write(f"data: {chunk1}\n\n".encode())
+            self.wfile.flush()
+
+            time.sleep(0.05)
+            chunk2 = json.dumps(
+                {
+                    "model": "qwen-stream",
+                    "choices": [{"delta": {"content": "world"}}],
+                    "usage": {"prompt_tokens": 88, "completion_tokens": 2},
+                }
+            )
+            self.wfile.write(f"data: {chunk2}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    with _loopback_openai_server(StreamHandler) as base_url:
+        client = OpenAIInferenceClient(base_url=base_url, stream=True, timeout_s=2.0)
+        resp = client.complete(
+            InferenceRequest(
+                model="Qwen/Qwen2.5-7B-Instruct",
+                system_prompt="sys",
+                user_prompt="usr",
+                seed=11,
+            )
+        )
+
+    assert captured_body["stream"] is True
+    assert captured_body["stream_options"] == {"include_usage": True}
+    assert resp.text == "hello world"
+    assert resp.model == "qwen-stream"
+    assert resp.input_tokens == 88
+    assert resp.output_tokens == 2
+    assert resp.ttft_ms >= 20.0
+    assert resp.total_latency_ms > resp.ttft_ms + 30.0

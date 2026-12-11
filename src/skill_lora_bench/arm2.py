@@ -1,4 +1,4 @@
-"""Arm 2 (moe-prompt) benchmark runner and routing precision/recall/F1 metrics."""
+"""Arm 2 (moe-prompt) benchmark runner, schema gating, and routing precision/recall/F1 metrics."""
 
 from __future__ import annotations
 
@@ -20,20 +20,51 @@ from skill_lora_bench.router_client import RouteRequest, RouteResponse, RouterTr
 from skill_lora_bench.security import validate_model_ref
 
 
+def _normalize_selected_skill_targets(
+    selected_experts: Sequence[str],
+    expected_skills: Sequence[str],
+    plugin_by_skill: Mapping[str, str] | None,
+) -> set[tuple[str, str]]:
+    if not plugin_by_skill:
+        return {("skill", name) for name in selected_experts}
+
+    known_skills = set(plugin_by_skill)
+    targets: set[tuple[str, str]] = set()
+    for expert in selected_experts:
+        if expert in known_skills:
+            targets.add(("skill", expert))
+            continue
+        matched_expected = [
+            skill
+            for skill in expected_skills
+            if (plugin := plugin_by_skill.get(skill))
+            and (expert == plugin or expert.startswith(f"{plugin}-"))
+        ]
+        if matched_expected:
+            for skill in matched_expected:
+                targets.add(("skill", skill))
+        else:
+            targets.add(("skill", expert))
+    return targets
+
+
 def compute_routing_metrics(
     selected_experts: Sequence[str],
     selected_tools: Sequence[str],
     expected_skills: Sequence[str],
     expected_tools: Sequence[str],
     latency_ms: float,
+    *,
+    plugin_by_skill: Mapping[str, str] | None = None,
+    policy_violation: bool = False,
 ) -> RoutingMetrics:
     """Compute exact precision, recall, and F1 over expected vs. selected skills/tools."""
     expected_targets = {("skill", name) for name in expected_skills} | {
         ("tool", name) for name in expected_tools
     }
-    selected_targets = {("skill", name) for name in selected_experts} | {
-        ("tool", name) for name in selected_tools
-    }
+    selected_targets = _normalize_selected_skill_targets(
+        selected_experts, expected_skills, plugin_by_skill
+    ) | {("tool", name) for name in selected_tools}
 
     if not expected_targets and not selected_targets:
         precision = 1.0
@@ -58,6 +89,20 @@ def compute_routing_metrics(
         routing_recall=recall,
         routing_f1=f1,
         router_latency_ms=latency_ms,
+        policy_violation=policy_violation,
+    )
+
+
+def has_policy_violation(
+    case: EvalCase,
+    selected_schemas: Sequence[Mapping[str, object]],
+) -> bool:
+    """Return True if a read-tier case was exposed to write or privileged tool schemas."""
+    if case.metadata.get("tier", "").lower() != "read":
+        return False
+    return any(
+        str(schema.get("tier", "read")).lower() in {"write", "privileged"}
+        for schema in selected_schemas
     )
 
 
@@ -110,10 +155,34 @@ def _skill_matches_activated_experts(skill: SkillDoc, activated_experts: set[str
     return any(expert.startswith(plugin_prefix) for expert in activated_experts)
 
 
+def _schema_matches_activated_experts(
+    schema: Mapping[str, object],
+    activated_experts: set[str],
+    *,
+    include_write: bool,
+) -> bool:
+    plugin = schema.get("plugin")
+    if not isinstance(plugin, str) or not plugin.strip():
+        return False
+    plugin_name = plugin.strip()
+    expert_match = plugin_name in activated_experts or any(
+        expert.startswith(f"{plugin_name}-") for expert in activated_experts
+    )
+    if not expert_match:
+        return False
+    tier = str(schema.get("tier", "read")).lower()
+    if tier == "privileged":
+        return False
+    return include_write or tier != "write"
+
+
 def _select_skills_and_schemas(
     route_response: RouteResponse,
     skills: Sequence[SkillDoc],
     tool_schemas: Sequence[dict[str, object]],
+    *,
+    include_write: bool = False,
+    top_k_tools: int | None = None,
 ) -> tuple[list[SkillDoc], list[dict[str, object]]]:
     activated_expert_set = set(route_response.activated_experts)
     activated_tool_set = set(route_response.activated_tools)
@@ -132,13 +201,38 @@ def _select_skills_and_schemas(
         candidate_schemas = [
             schema for schema in tool_schemas if _schema_tool_name(schema) in activated_tool_set
         ]
+    elif tool_schemas and activated_expert_set:
+        candidate_schemas = [
+            schema
+            for schema in tool_schemas
+            if _schema_matches_activated_experts(
+                schema, activated_expert_set, include_write=include_write
+            )
+        ]
     else:
         candidate_schemas = ()
 
     selected_schemas = [
         schema for schema in candidate_schemas if not _is_hook_tool_name(_schema_tool_name(schema))
     ]
+    if top_k_tools is not None and top_k_tools >= 0:
+        selected_schemas = selected_schemas[:top_k_tools]
     return selected_skills, selected_schemas
+
+
+def selected_tool_names(
+    route_response: RouteResponse,
+    selected_schemas: Sequence[Mapping[str, object]],
+) -> tuple[str, ...]:
+    """Return explicit router tool activations or fallback names from selected schemas."""
+    if route_response.activated_tools:
+        return route_response.activated_tools
+    names: list[str] = []
+    for schema in selected_schemas:
+        name = _schema_tool_name(schema)
+        if name is not None:
+            names.append(name)
+    return tuple(names)
 
 
 def run_arm2(
@@ -153,20 +247,27 @@ def run_arm2(
     """Execute Arm 2 (``moe-prompt``) with router gating and prompt reduction."""
     validate_model_ref(manifest.model)
     arm: ArmName = "moe-prompt"
+    plugin_by_skill = {skill.name: skill.plugin for skill in skills}
 
     traces: list[RunTrace] = []
     for seed in manifest.seeds:
         for case in cases:
+            include_write = case.metadata.get("tier", "").lower() == "write"
             route_request = RouteRequest(
                 query=case.prompt,
                 top_k_experts=manifest.top_k_experts,
                 top_k_tools=manifest.top_k_tools,
                 threshold=manifest.router_threshold,
+                include_write=include_write,
             )
             route_response = router.route(route_request)
 
             selected_skills, selected_schemas = _select_skills_and_schemas(
-                route_response, skills, tool_schemas
+                route_response,
+                skills,
+                tool_schemas,
+                include_write=include_write,
+                top_k_tools=manifest.top_k_tools,
             )
             system_prompt = format_system_prompt(
                 selected_skills,
@@ -186,10 +287,12 @@ def run_arm2(
             response = client.complete(inference_request)
             routing_metrics = compute_routing_metrics(
                 selected_experts=route_response.activated_experts,
-                selected_tools=route_response.activated_tools,
+                selected_tools=selected_tool_names(route_response, selected_schemas),
                 expected_skills=case.expected_skills,
                 expected_tools=case.expected_tools,
                 latency_ms=route_response.latency_ms,
+                plugin_by_skill=plugin_by_skill,
+                policy_violation=has_policy_violation(case, selected_schemas),
             )
             traces.append(
                 RunTrace(

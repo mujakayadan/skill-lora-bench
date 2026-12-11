@@ -31,6 +31,7 @@ class ArmSummary:
     routing_f1_mean: float | None
     router_latency_ms_p95: float | None
     exploration_diversity_mean: float | None = None
+    policy_violation_rate: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable dictionary representation."""
@@ -51,6 +52,7 @@ class ArmSummary:
             "routing_f1_mean": self.routing_f1_mean,
             "router_latency_ms_p95": self.router_latency_ms_p95,
             "exploration_diversity_mean": self.exploration_diversity_mean,
+            "policy_violation_rate": self.policy_violation_rate,
         }
 
 
@@ -151,6 +153,11 @@ def _summarize_arm(arm: ArmName, arm_traces: Sequence[RunTrace]) -> ArmSummary:
     recall_mean = statistics.mean(item.routing_recall for item in routed) if routed else None
     f1_mean = statistics.mean(item.routing_f1 for item in routed) if routed else None
     router_p95 = _p95([item.router_latency_ms for item in routed])
+    policy_violation_rate = (
+        statistics.mean(1.0 if item.policy_violation else 0.0 for item in routed)
+        if routed
+        else None
+    )
 
     diversity_values = [
         trace.exploration_diversity
@@ -176,6 +183,7 @@ def _summarize_arm(arm: ArmName, arm_traces: Sequence[RunTrace]) -> ArmSummary:
         routing_f1_mean=f1_mean,
         router_latency_ms_p95=router_p95,
         exploration_diversity_mean=diversity_mean,
+        policy_violation_rate=policy_violation_rate,
     )
 
 
@@ -251,8 +259,13 @@ def aggregate_runs(
                 )
 
     deltas_arm4_vs_arm3: PairedDelta | None = None
-    if "moe-lora-rl" in arms and "moe-lora-sft" in arms:
-        deltas_arm4_vs_arm3 = _compute_paired_delta(arms["moe-lora-rl"], arms["moe-lora-sft"])
+    if "moe-lora-rl" in arms:
+        if "moe-lora-hybrid" in arms:
+            deltas_arm4_vs_arm3 = _compute_paired_delta(
+                arms["moe-lora-rl"], arms["moe-lora-hybrid"]
+            )
+        elif "moe-lora-sft" in arms:
+            deltas_arm4_vs_arm3 = _compute_paired_delta(arms["moe-lora-rl"], arms["moe-lora-sft"])
 
     return BenchmarkSummary(
         run_id=resolved_run_id,

@@ -7,11 +7,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Self, cast
 
-ArmName = Literal["full-prompt", "moe-prompt", "moe-lora-sft", "moe-lora-rl"]
-VALID_ARMS: tuple[ArmName, ...] = (
+ArmName = Literal[
     "full-prompt",
+    "rag-bm25",
     "moe-prompt",
     "moe-lora-sft",
+    "moe-lora-hybrid",
+    "moe-lora-rl",
+]
+VALID_ARMS: tuple[ArmName, ...] = (
+    "full-prompt",
+    "rag-bm25",
+    "moe-prompt",
+    "moe-lora-sft",
+    "moe-lora-hybrid",
     "moe-lora-rl",
 )
 
@@ -480,6 +489,7 @@ class RoutingMetrics:
     routing_recall: float
     routing_f1: float
     router_latency_ms: float
+    policy_violation: bool = False
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable dictionary representation."""
@@ -490,6 +500,7 @@ class RoutingMetrics:
             "routing_recall": self.routing_recall,
             "routing_f1": self.routing_f1,
             "router_latency_ms": self.router_latency_ms,
+            "policy_violation": self.policy_violation,
         }
 
     @classmethod
@@ -524,6 +535,9 @@ class RoutingMetrics:
             ),
             router_latency_ms=_require_float(
                 mapping, "router_latency_ms", "routing.router_latency_ms", min_value=0.0
+            ),
+            policy_violation=_optional_bool(
+                mapping, "policy_violation", "routing.policy_violation", default=False
             ),
         )
 
