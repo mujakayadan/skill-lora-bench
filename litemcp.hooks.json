@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "hooks": [
+    {
+      "id": "block-no-verify",
+      "enabled": true,
+      "builtin": "block-no-verify",
+      "description": "Blocks git commit, push, or merge commands that bypass hooks via --no-verify, -n, HUSKY=0, PREK_SKIP, or SKIP."
+    },
+    {
+      "id": "shell-denylist",
+      "enabled": true,
+      "builtin": "shell-denylist",
+      "description": "Blocks destructive shell commands such as rm -rf /, force pushes to protected branches, git reset --hard, git clean -fd, chmod -R 777 /, and SQL DROP TABLE/DATABASE."
+    },
+    {
+      "id": "protected-paths",
+      "enabled": true,
+      "builtin": "protected-paths",
+      "description": "Guards sensitive paths (.env, .env.*, *.pem, *.key, .git/**) against file edits and shell writes."
+    },
+    {
+      "id": "secret-pattern-guard",
+      "enabled": true,
+      "builtin": "secret-pattern-guard",
+      "description": "Scans commands, prompts, and tool inputs for high-confidence secret patterns without echoing matched values."
+    },
+    {
+      "id": "prek-on-edit",
+      "enabled": false,
+      "builtin": "prek-on-edit",
+      "description": "Runs prek against edited files when prek.toml or .pre-commit-config.yaml exists and reports failures as agent context."
+    }
+  ]
+}

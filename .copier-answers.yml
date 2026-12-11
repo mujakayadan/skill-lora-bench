@@ -1,0 +1,23 @@
+# Changes here will be overwritten by Copier. Do not edit manually.
+_commit: v2.11.0
+_src_path: https://github.com/mujakayadan/tickit.git
+agents:
+- cursor
+- claude
+author_email: ''
+author_name: Muja Kayadan
+description: 3-arm empirical benchmark comparing full-prompt skills, Clef/Decision-Model
+    MoE routing, and context-distilled Skill-to-LoRA adapters on open-weight models.
+git_lfs: false
+github_ci: true
+initialize_git: true
+install_deps: true
+language: python
+license: MIT
+mcp_servers:
+- context7
+- github
+package_name: skill_lora_bench
+project_name: Skill LoRA Bench
+project_slug: skill-lora-bench
+python_profile: package
