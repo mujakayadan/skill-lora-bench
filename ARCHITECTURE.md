@@ -1,6 +1,6 @@
 # Skill LoRA Bench architecture
 
-`skill-lora-bench` is a reproducible 4-arm empirical evaluation harness measuring token footprint, time-to-first-token (TTFT), routing F1/recall, exploration diversity, and task pass rate across **full-prompt skills**, **Decision-Model (`Clef` / `Jev` / `Gemini Decision 1`) MoE routing + prompt skills**, **MoE routing + offline context-distilled Skill-to-LoRA (`moe-lora-sft`)**, and **LOrE-style Stage-2 multi-turn RL with exploration bonus (`moe-lora-rl`)** on local open-weight language models.
+`skill-lora-bench` is a reproducible 6-arm empirical evaluation harness measuring token footprint, streaming first-token TTFT, routing F1/recall, read/write policy violation rate, exploration diversity, and task pass rate across **full-prompt baseline (`full-prompt`)**, **unstructured Okapi BM25 retrieval (`rag-bm25`)**, **Decision-Model (`Clef` / `Jev` / `Gemini Decision 1`) MoE routing (`moe-prompt`)**, **promptless SFT LoRA (`moe-lora-sft`)**, **hybrid SFT LoRA + routed schemas (`moe-lora-hybrid`)**, and **LOrE-style Stage-2 multi-turn RL (`moe-lora-rl`)** across `train`, held-out `test_id`, and OOD `test_churn` splits on local open-weight language models.
 
 | | |
 |---|---|
@@ -13,11 +13,13 @@
 
 ### In scope
 
-- 4-arm controlled evaluation runner executing identical multi-seed task suites extracted from `tickit` (`evals/`) and `SKILL.md` corpora:
+- Controlled 6-arm multi-seed evaluation runner executing 3-slice suites (`data/evals/tickit_train.json`, held-out `tickit_test_id.json`, OOD skill-churn `tickit_test_churn.json`) with true SSE first-token TTFT telemetry (`--stream-ttft`):
   - **Arm 1 (`full-prompt`)**: injects full `SKILL.md` rules and MCP schemas directly into the system prompt.
-  - **Arm 2 (`moe-prompt`)**: invokes `litemcp serve` (`POST /route` / `/mcp/_router`) with `Clef` or lexical Decision-Model gating to inject only top-$k$ activated skills and lazy-loaded tool schemas.
-  - **Arm 3 (`moe-lora-sft`)**: pairs Decision-Model MoE routing with offline context-distilled LoRA adapters (`peft` + `transformers`) encoding stable behavioral and core engineering habits into model weights, keeping volatile CLI flags and deterministic hooks in context/runtime.
-  - **Arm 4 (`moe-lora-rl`)**: applies LOrE-style Stage-2 multi-turn RL (`MT-GRPO` turn-level credit assignment + explicit exploration bonus) on top of Arm 3's SFT LoRA so small orchestrator models (7B–27B) dispatch parallel sub-tasks with compact worker summaries instead of suffering exploration contraction, optionally feeding SEAL-style verifier-grounded failure cases back into training.
+  - **Arm 1b (`rag-bm25`)**: retrieves top-$k$ `SKILL.md` docs and tool schemas with Okapi BM25 without tier gating or KV-cache prefix ordering.
+  - **Arm 2 (`moe-prompt`)**: invokes `litemcp serve` (`POST /route` / `/mcp/_router`) with `Clef` or lexical Decision-Model gating to inject only top-$k$ activated skills and policy-gated tool schemas.
+  - **Arm 3a (`moe-lora-sft`)**: promptless SFT LoRA ablation omitting both `SKILL.md` text and tool schemas to isolate raw parametric recall.
+  - **Arm 3b (`moe-lora-hybrid`)**: pairs distilled SFT LoRA weights (behavioral habits) with `litemcp`-routed read/write policy-gated tool schemas in context.
+  - **Arm 4 (`moe-lora-rl`)**: applies LOrE-style Stage-2 multi-turn RL (`MT-GRPO` turn-level credit assignment + explicit exploration bonus + SEAL failure replay) on top of Arm 3's SFT LoRA alongside routed tool schemas.
 - Multi-seed experiment orchestration (`seeds = [11, 29, 47]`), statistical aggregation (mean, standard deviation, paired delta vs. Arm 1), and JSON/Markdown scorecard emission.
 - Offline LoRA training pipeline (`distill`) converting curated `(prompt, skill_trace, target_behavior)` datasets into rank-$r$ LoRA adapters without catastrophic forgetting on general coding benchmarks.
 

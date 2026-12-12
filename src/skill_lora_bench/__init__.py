@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from skill_lora_bench.arm1 import evaluate_response, format_system_prompt, run_arm1, write_traces
-from skill_lora_bench.arm2 import compute_routing_metrics, run_arm2
+from skill_lora_bench.arm2 import compute_routing_metrics, has_policy_violation, run_arm2
 from skill_lora_bench.arm3 import run_arm3
 from skill_lora_bench.arm4 import run_arm4
 from skill_lora_bench.cli import build_parser, main
@@ -36,6 +36,7 @@ from skill_lora_bench.models import (
     to_json,
     to_json_value,
 )
+from skill_lora_bench.rag_bm25 import BM25Index, run_rag_bm25
 from skill_lora_bench.report import render_markdown_report, write_report_artifacts
 from skill_lora_bench.rl_train import (
     RLAdapterMetadata,
@@ -89,6 +90,7 @@ __all__ = [
     "AdapterMetadata",
     "ArmName",
     "ArmSummary",
+    "BM25Index",
     "BenchmarkManifest",
     "BenchmarkSummary",
     "DefaultWorkerExecutor",
@@ -138,6 +140,7 @@ __all__ = [
     "format_rollout_summary_jsonl",
     "format_system_prompt",
     "generate_teacher_trajectories",
+    "has_policy_violation",
     "load_eval_suite",
     "load_skill_corpus",
     "load_trajectories_jsonl",
@@ -149,6 +152,7 @@ __all__ = [
     "run_arm2",
     "run_arm3",
     "run_arm4",
+    "run_rag_bm25",
     "score_turn_exploration",
     "to_json",
     "to_json_value",

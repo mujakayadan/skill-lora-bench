@@ -1,13 +1,13 @@
 <h1 align="center">skill-lora-bench</h1>
 
 <p align="center">
-  <em>4-arm empirical benchmark · Decision-Model MoE routing · Skill-to-LoRA distillation &amp; LOrE orchestration RL</em>
+  <em>6-arm challenger benchmark · BM25 RAG · Decision-Model MoE routing · Skill-to-LoRA &amp; LOrE orchestration RL</em>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-%3E%3D3.13-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python >= 3.13" />
   <img src="https://img.shields.io/badge/uv-managed-1A1B27?style=for-the-badge" alt="Managed with uv" />
-  <img src="https://img.shields.io/badge/Experiment-4--Arm_Protocol-30A2FF?style=for-the-badge" alt="4-Arm Protocol" />
+  <img src="https://img.shields.io/badge/Experiment-6--Arm_Protocol-30A2FF?style=for-the-badge" alt="6-Arm Protocol" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-FE428E?style=for-the-badge" alt="MIT License" />
   </a>
@@ -17,16 +17,18 @@
 
 Stuffing every `SKILL.md` guide and MCP tool schema into every turn burns input tokens, slows down time-to-first-token (TTFT), and degrades tool selection. Even worse, long chains of thought suffer from **exploration contraction**: models spend extra compute refining paths they already tried instead of delegating distinct directions.
 
-`skill-lora-bench` isolates four mechanisms across a controlled multi-seed (`[11, 29, 47]`) evaluation suite on open-weight models (`vLLM`) routed through [litemcp](https://github.com/mujakayadan/litemcp), combining **Decision-Model MoE routing** (`Clef`, `Jev`, `Gemini Decision 1`), **context-distilled SFT LoRA** (`peft`), and **LOrE-style Stage-2 multi-turn RL** (`TRL` `MT-GRPO` with an exploration bonus, compact worker summaries, and `SEAL` failure replay).
+`skill-lora-bench` isolates prompt gating, unstructured lexical retrieval (`BM25`), context-distilled LoRA weights, hybrid LoRA + schema injection, and **LOrE-style Stage-2 multi-turn RL** across a controlled 3-slice (`train`, held-out `test_id`, OOD `test_churn`) multi-seed (`[11, 29, 47]`) evaluation suite on open-weight models (`vLLM`) with SSE first-token TTFT telemetry and [litemcp](https://github.com/mujakayadan/litemcp).
 
-## Why four arms?
+## Experimental arms
 
 | Arm | Skills &amp; policy delivery | MCP tool schemas | What it isolates |
 | --- | --- | --- | --- |
 | **Arm 1 (`full-prompt`)** | Full `SKILL.md` corpus in prompt | All server schemas in context | Baseline token cost, TTFT, and pass rate |
-| **Arm 2 (`moe-prompt`)** | Activated skills only | Top-k schemas via `litemcp /route` | Gains from 2-tier Decision-Model MoE gating |
-| **Arm 3 (`moe-lora-sft`)** | Core habits distilled into SFT LoRA | Dynamic/volatile schemas via `/route` | Gains from moving static skills into weights |
-| **Arm 4 (`moe-lora-rl`)** | Stage-2 `MT-GRPO` LoRA + exploration bonus | Top-k schemas + compact worker summaries | Gains from curing exploration contraction (`LOrE`) |
+| **Arm 1b (`rag-bm25`)** | Okapi BM25 top-$k$ retrieval | Top-$k$ BM25 schemas (no tier gate) | Lexical RAG vs. 2-tier Decision-Model policy gating |
+| **Arm 2 (`moe-prompt`)** | Activated skills only | Policy-gated top-$k$ schemas via `/route` | Gains from 2-tier Decision-Model MoE gating |
+| **Arm 3a (`moe-lora-sft`)** | Core habits distilled into SFT LoRA | Omitted (promptless ablation) | Zero-context capacity limit of LoRA weights alone |
+| **Arm 3b (`moe-lora-hybrid`)** | Core habits distilled into SFT LoRA | Policy-gated schemas kept in context | Hybrid weights (skills) + context (volatile schemas) |
+| **Arm 4 (`moe-lora-rl`)** | Stage-2 `MT-GRPO` LoRA + exploration bonus | Policy-gated schemas + compact worker summaries | Gains from curing exploration contraction (`LOrE`) |
 
 ## How it works
 

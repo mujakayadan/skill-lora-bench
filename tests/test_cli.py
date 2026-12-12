@@ -228,3 +228,120 @@ def test_cli_returns_exit_2_on_validation_error(capsys: pytest.CaptureFixture[st
     rc = main(["prepare", "--skills-dir", "nonexistent-dir-xyz", "--evals", "x", "--output", "y"])
     assert rc == 2
     assert "error:" in capsys.readouterr().err
+
+
+def test_cli_six_arm_challenger_sweep_with_tool_schemas_and_dataset(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    skills_dir, eval_path = _write_mini_corpus(tmp_path)
+    schemas_path = tmp_path / "schemas.json"
+    schemas_path.write_text(
+        json.dumps(
+            {
+                "tools": [
+                    {
+                        "name": "github_pr_checks",
+                        "plugin": "ops-github",
+                        "tier": "read",
+                        "description": "Inspect CI checks on pull requests.",
+                    },
+                    {
+                        "name": "vercel_deployment_build_logs",
+                        "plugin": "ops-vercel",
+                        "tier": "read",
+                        "description": "Inspect Vercel deployment build logs.",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rc_distill = main(
+        [
+            "distill",
+            "--skills-dir",
+            str(skills_dir),
+            "--evals",
+            str(eval_path),
+            "--model-id",
+            "Qwen/Qwen3-8B-Instruct",
+            "--revision",
+            VALID_SHA,
+            "--tool-schemas",
+            str(schemas_path),
+            "--output-dir",
+            str(tmp_path / "distill"),
+            "--mock",
+            "--dry-run",
+            "--json",
+        ]
+    )
+    assert rc_distill == 0
+    distill_payload = json.loads(capsys.readouterr().out)
+    adapter_id = distill_payload["adapter"]["adapter_id"]
+
+    # Also test --dataset reuse path in distill.
+    rc_reuse = main(
+        [
+            "distill",
+            "--skills-dir",
+            str(skills_dir),
+            "--evals",
+            str(eval_path),
+            "--model-id",
+            "Qwen/Qwen3-8B-Instruct",
+            "--revision",
+            VALID_SHA,
+            "--dataset",
+            str(tmp_path / "distill" / "trajectories.jsonl"),
+            "--output-dir",
+            str(tmp_path / "distill_reuse"),
+            "--dry-run",
+            "--json",
+        ]
+    )
+    assert rc_reuse == 0
+    _ = capsys.readouterr()
+
+    out_dir = tmp_path / "six_arm_results"
+    rc_run = main(
+        [
+            "run",
+            "--skills-dir",
+            str(skills_dir),
+            "--evals",
+            str(eval_path),
+            "--tool-schemas",
+            str(schemas_path),
+            "--arms",
+            "1,1b,2,3,3b,4",
+            "--seeds",
+            "11,29",
+            "--model-id",
+            "Qwen/Qwen3-8B-Instruct",
+            "--revision",
+            VALID_SHA,
+            "--adapter-id",
+            adapter_id,
+            "--rl-adapter-id",
+            adapter_id,
+            "--mock",
+            "--output-dir",
+            str(out_dir),
+            "--json",
+        ]
+    )
+    assert rc_run == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert set(summary["arms"].keys()) == {
+        "full-prompt",
+        "rag-bm25",
+        "moe-prompt",
+        "moe-lora-sft",
+        "moe-lora-hybrid",
+        "moe-lora-rl",
+    }
+    assert summary["deltas_arm4_vs_arm3"]["baseline_arm"] == "moe-lora-hybrid"
+    assert (out_dir / "report.md").is_file()
