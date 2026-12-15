@@ -8,6 +8,9 @@
   <img src="https://img.shields.io/badge/Python-%3E%3D3.13-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python >= 3.13" />
   <img src="https://img.shields.io/badge/uv-managed-1A1B27?style=for-the-badge" alt="Managed with uv" />
   <img src="https://img.shields.io/badge/Experiment-6--Arm_Protocol-30A2FF?style=for-the-badge" alt="6-Arm Protocol" />
+  <a href="https://doi.org/10.5281/zenodo.25219988">
+    <img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25219988-007EC6?style=for-the-badge" alt="Zenodo DOI" />
+  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-FE428E?style=for-the-badge" alt="MIT License" />
   </a>
@@ -18,6 +21,8 @@
 Stuffing every `SKILL.md` guide and MCP tool schema into every turn burns input tokens, slows down time-to-first-token (TTFT), and degrades tool selection. Even worse, long chains of thought suffer from **exploration contraction**: models spend extra compute refining paths they already tried instead of delegating distinct directions.
 
 `skill-lora-bench` isolates prompt gating, unstructured lexical retrieval (`BM25`), context-distilled LoRA weights, hybrid LoRA + schema injection, and **LOrE-style Stage-2 multi-turn RL** across a controlled 3-slice (`train`, held-out `test_id`, OOD `test_churn`) multi-seed (`[11, 29, 47]`) evaluation suite on open-weight models (`vLLM`) with SSE first-token TTFT telemetry and [litemcp](https://github.com/mujakayadan/litemcp).
+
+The companion paper, [*How Much Harness Does a Tool-Using Model Need?*](paper/main.pdf) ([LaTeX source](paper/main.tex), DOI [`10.5281/zenodo.25219988`](https://doi.org/10.5281/zenodo.25219988)), reports the full 1,296-trace empirical sweep across `Qwen2.5-7B-Instruct` and `Qwen2.5-3B-Instruct`.
 
 ## Experimental arms
 
