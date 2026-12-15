@@ -1,0 +1,132 @@
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+
+\begin{document}
+\begin{tikzpicture}[
+    font=\sffamily\footnotesize,
+    node distance=4.2mm and 8mm,
+    armbox/.style={
+        draw=#1!75!black,
+        fill=#1!10,
+        rounded corners=3pt,
+        text width=3.7cm,
+        minimum height=0.88cm,
+        align=center,
+        line width=0.8pt
+    },
+    gatebox/.style={
+        draw=red!65!black,
+        fill=red!8,
+        rounded corners=3pt,
+        text width=3.7cm,
+        minimum height=0.88cm,
+        align=center,
+        line width=0.8pt
+    },
+    modelbox/.style={
+        draw=#1!70!black,
+        fill=#1!10,
+        rounded corners=3pt,
+        text width=3.6cm,
+        minimum height=0.88cm,
+        align=center,
+        line width=0.8pt
+    },
+    sidebox/.style={
+        draw=gray!75!black,
+        fill=gray!10,
+        rounded corners=3pt,
+        text width=2.25cm,
+        minimum height=7.65cm,
+        align=center,
+        line width=0.8pt
+    },
+    arrow/.style={-{Stealth[length=2.2mm]}, line width=0.8pt, draw=black!75},
+    lbl/.style={font=\sffamily\scriptsize\bfseries, text=black!80}
+]
+
+% Left input node
+\node[sidebox] (query)
+    {\textbf{User Task}\\[6pt]
+     24 held-out ID\\
+     (6 multi-step)\\[4pt]
+     12 OOD churn\\[8pt]
+     \scriptsize 3 seeds\\
+     (11, 29, 47)};
+
+% Column 1: Routing / Context Selection (6 arms)
+\node[armbox=orange, right=8mm of query.north east, anchor=north west] (a1)
+    {\textbf{Arm 1: Full Prompt}\\19 skills + all schemas};
+\node[armbox=orange, below=4.2mm of a1] (a1b)
+    {\textbf{Arm 1b: RAG-BM25}\\Top-$k$ lexical, \emph{no tier gate}};
+\node[gatebox, below=4.2mm of a1b] (a2)
+    {\textbf{Arm 2: MoE Prompt}\\\texttt{litemcp} router + tier gate};
+\node[gatebox, below=4.2mm of a2] (a3)
+    {\textbf{Arm 3: MoE LoRA SFT}\\Router + gate (\emph{no schemas})};
+\node[gatebox, below=4.2mm of a3] (a3b)
+    {\textbf{Arm 3b: MoE LoRA Hybrid}\\Router + gate + schemas};
+\node[gatebox, below=4.2mm of a3b] (a4)
+    {\textbf{Arm 4: MoE LoRA RL}\\Router + gate + schemas};
+
+% Column 2: Model / Weight Layer
+\node[modelbox=blue, right=9mm of a1] (m1)
+    {\textbf{Base Qwen2.5 (3B/7B)}\\$\approx 17.8\text{k}$ input tokens};
+\node[modelbox=blue, right=9mm of a1b] (m1b)
+    {\textbf{Base Qwen2.5 (3B/7B)}\\$\approx 3.8\text{k}$--$3.9\text{k}$ tokens};
+\node[modelbox=blue, right=9mm of a2] (m2)
+    {\textbf{Base Qwen2.5 (3B/7B)}\\$\approx 3.0\text{k}$--$3.2\text{k}$ tokens};
+\node[modelbox=teal, right=9mm of a3] (m3)
+    {\textbf{SFT LoRA} ($r{=}16$)\\$\approx 48$--$53$ tok (promptless)};
+\node[modelbox=teal, right=9mm of a3b] (m3b)
+    {\textbf{SFT LoRA} ($r{=}16$)\\$\approx 183$--$287$ tokens};
+\node[modelbox=violet, right=9mm of a4] (m4)
+    {\textbf{RL LoRA + 3-Turn Loop}\\$\approx 184$--$508$ tokens};
+
+% Right output box
+\node[sidebox, right=8mm of m1.north east, anchor=north west] (eval)
+    {\textbf{Evaluation}\\[6pt]
+     Pass Rate\\
+     Input Tokens\\
+     Streaming TTFT\\
+     Policy Violations\\
+     Routing Recall/F1\\[8pt]
+     \scriptsize 1,296 test traces\\
+     (vLLM on MI325X)};
+
+% Arrows
+\foreach \x in {a1,a1b,a2,a3,a3b,a4} {
+    \draw[arrow] (query.east |- \x.west) -- (\x.west);
+}
+\draw[arrow] (a1) -- (m1);
+\draw[arrow] (a1b) -- (m1b);
+\draw[arrow] (a2) -- (m2);
+\draw[arrow] (a3) -- (m3);
+\draw[arrow] (a3b) -- (m3b);
+\draw[arrow] (a4) -- (m4);
+
+\foreach \x in {m1,m1b,m2,m3,m3b,m4} {
+    \draw[arrow] (\x.east) -- (eval.west |- \x.east);
+}
+
+% Background groups & column headers
+\begin{scope}[on background layer]
+    \node[draw=black!30, dashed, rounded corners=4pt, inner sep=4.5pt,
+          fit=(a1)(a1b)(a2)(a3)(a3b)(a4)] (col1) {};
+    \node[draw=black!30, dashed, rounded corners=4pt, inner sep=4.5pt,
+          fit=(m1)(m1b)(m2)(m3)(m3b)(m4)] (col2) {};
+\end{scope}
+
+\node[lbl, above=2.5mm of col1] {Harness Layer (Routing \& Policy Gate)};
+\node[lbl, above=2.5mm of col2] {Model Layer (Context vs.\ Weights)};
+
+% Legend strip at bottom
+\node[font=\sffamily\scriptsize, below=4mm of col1.south east, anchor=north] (leg)
+    {\textcolor{orange!80!black}{$\blacksquare$} Unfiltered context \quad
+     \textcolor{red!70!black}{$\blacksquare$} Policy-gated \texttt{litemcp} router (0\% violations) \quad
+     \textcolor{teal!80!black}{$\blacksquare$} Distilled SFT LoRA \quad
+     \textcolor{violet!80!black}{$\blacksquare$} MT-GRPO LoRA + 3-turn loop};
+
+\end{tikzpicture}
+\end{document}

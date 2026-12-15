@@ -1,0 +1,209 @@
+\pdfminorversion=5
+\pdfobjcompresslevel=2
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=blue!60!black,
+    urlcolor=blue!60!black,
+    pdftitle={How Much Harness Does a Tool-Using Model Need? Benchmarking Skills-in-Weights and Policy-Gated Tool Routing},
+    pdfauthor={Muja Kayadan}
+}
+
+\title{How Much Harness Does a Tool-Using Model Need?\\
+Benchmarking Skills-in-Weights and Policy-Gated Tool Routing}
+
+\author{Muja Kayadan\\
+\texttt{https://github.com/mujakayadan/skill-lora-bench}\\
+DOI: \href{https://doi.org/10.5281/zenodo.25219988}{\texttt{10.5281/zenodo.25219988}}}
+
+\date{December 15, 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Tool-using language model agents rely on increasingly heavy prompt harnesses that inject procedural skills, Model Context Protocol (MCP) tool schemas, and safety guardrails into every request. As plugin suites grow, full-prompt stuffing inflates prefill latency, degrades attention over relevant instructions, and blurs the boundary between model capabilities and external control logic. We investigate how much of this harness can be internalized into model weights via low-rank adaptation (LoRA) and which components must remain external. Using \texttt{skill-lora-bench}, we benchmark six architectures spanning the harness-to-weights spectrum---full-prompt stuffing, unfiltered BM25 retrieval, policy-gated Mixture-of-Experts (MoE) prompt routing, promptless context-distilled SFT LoRA, hybrid SFT LoRA with routed schemas, and multi-turn RL LoRA with self-edit replay---across two model scales (\texttt{Qwen2.5-7B-Instruct} and \texttt{Qwen2.5-3B-Instruct}), three disjoint evaluation slices (held-out in-distribution, multi-step composite, and out-of-distribution tool churn), and three random seeds (1,296 live vLLM traces on AMD MI325X). Hybrid multi-turn LoRA (\texttt{moe-lora-rl}) matches or exceeds full-prompt accuracy on held-out in-distribution tasks (91.7\% vs.\ 79.2\% at 7B; 91.7\% vs.\ 91.7\% at 3B) and out-of-distribution tool churn (100.0\% at both scales) while cutting mean input tokens by 97.1\%--98.9\%, reducing streaming time-to-first-token by $5\times$--$6\times$, and maintaining 0.0\% tier-policy violations. However, three negative results sharply bound the ``no-harness'' hypothesis: (1) promptless SFT LoRA collapses (0.0\%--20.8\% pass rate), showing that dynamic tool schemas cannot be dropped from context; (2) removing the external tier gate in \texttt{rag-bm25} causes 50.0\%--62.5\% policy violation rates, showing that authorization hooks remain essential outside the model; and (3) 30-step GRPO exhibits zero intra-group reward variance on most steps, indicating that inference-time multi-turn orchestration---rather than RL weight updates---explains the accuracy gain over single-turn hybrid LoRA. All code, datasets, and 1,296 traces are released under the MIT license.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Modern coding and cloud-operations agents wrap a general-purpose large language model (LLM) inside a thick software harness~\cite{yao2023react,schick2023toolformer,qin2024toolllm}. On every turn, the harness concatenates dozens of procedural skill files (\texttt{SKILL.md}), JSON tool schemas from Model Context Protocol (MCP) servers, and operational guardrails into a single system prompt. In our benchmark corpus of nine cloud-operations plugins (19 skill documents and 24 tool schemas), naive full-prompt injection consumes 17,790.5 input tokens before the user asks a single question.
+
+This pattern raises a direct architectural question: \emph{how much of the agent harness can be pulled into the model itself, and what must remain outside?} A tempting thesis is to distill procedural skills into parameter-efficient weights via LoRA~\cite{hu2022lora} and treat MCP servers as discrete experts routed by a lightweight decision layer, eliminating prompt bloat altogether. Recent work on self-distilled reasoning~\cite{zhao2026opsd,zhang2026adrs}, self-adapting weight edits~\cite{zweiger2025seal}, and multi-turn orchestration~\cite{wu2026lore} suggests that small models can internalize substantial agentic behavior when trained on verified trajectories.
+
+Yet an honest answer requires testing failure modes alongside wins. Specifically, three failure modes threaten naive ``skills-in-weights'' designs:
+\begin{enumerate}
+    \item \textbf{Tool-schema churn:} Real MCP registries frequently rename, add, or retire tools. A weight-only adapter trained on yesterday's tool names may hallucinate stale identifiers when the live catalog changes.
+    \item \textbf{Policy and tier safety:} Retrieval baselines such as BM25~\cite{perez2009bm25} optimize lexical similarity without modeling read/write/privileged authorization tiers, exposing mutating tools on read-only requests.
+    \item \textbf{Multi-step composition and RL signal collapse:} Composite workflows spanning multiple plugins stress both routing recall and multi-turn orchestration, while sparse binary rewards can stall group-relative reinforcement learning~\cite{shao2024deepseekmath}.
+\end{enumerate}
+
+We build and evaluate \texttt{skill-lora-bench}, an open-source, reproducible harness-to-weights benchmark grounded in the \texttt{tickit} cloud-operations suite and the \texttt{litemcp} router. Our contributions are:
+\begin{itemize}
+    \item \textbf{A six-arm controlled protocol} spanning unfiltered context stuffing (\texttt{full-prompt}), unfiltered lexical retrieval (\texttt{rag-bm25}), policy-gated prompt routing (\texttt{moe-prompt}), promptless distilled LoRA (\texttt{moe-lora-sft}), hybrid LoRA with routed schemas (\texttt{moe-lora-hybrid}), and multi-turn RL LoRA with SEAL replay (\texttt{moe-lora-rl}).
+    \item \textbf{Disjoint three-slice evaluation across two scales:} 1,296 live streaming vLLM~\cite{kwon2023vllm} traces across \texttt{Qwen2.5-7B-Instruct} and \texttt{Qwen2.5-3B-Instruct}~\cite{qwen2024qwen25} covering held-out in-distribution tasks (including a 6-case multi-step composite subset) and an out-of-distribution tool-churn slice with 17 unseen/renamed tool schemas.
+    \item \textbf{Clear empirical boundaries on harness removal:} We show that 97\%--99\% of prompt tokens can be eliminated with $5\times$--$6\times$ lower streaming time-to-first-token (TTFT) and equal or higher pass rates, while demonstrating why compact routed schemas and an external policy gate remain indispensable—and reporting transparently that 30-step GRPO produced near-zero gradient updates under small-group binary rewards.
+\end{itemize}
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Tool-using LMs and API retrieval.}
+ReAct~\cite{yao2023react} established interleaved reasoning and tool execution in-context, while Toolformer~\cite{schick2023toolformer} and ToolLLM~\cite{qin2024toolllm} demonstrated that fine-tuning language models on self-supervised or teacher-generated API traces improves tool invocation across large catalogs. Classical lexical retrieval via BM25/BM25F~\cite{perez2009bm25} remains a fast zero-training baseline for selecting relevant documentation, but lacks awareness of operational authorization tiers. Our \texttt{rag-bm25} challenger explicitly isolates the safety cost of ungated lexical retrieval.
+
+\paragraph{Parameter-efficient adaptation and self-distillation.}
+Low-Rank Adaptation (LoRA)~\cite{hu2022lora} freezes base weights and injects trainable rank-$r$ updates into attention projections, enabling multi-adapter serving under PagedAttention in vLLM~\cite{kwon2023vllm}. Recent work explores distilling privileged context or teacher trajectories directly into model weights: Self-Distilled Reasoner (OPSD)~\cite{zhao2026opsd} transfers privileged reasoning signals on-policy, ADRS~\cite{zhang2026adrs} uses training-only privileged skills to shape agentic rewards, and SEAL~\cite{zweiger2025seal} generates diagnostic self-edits for targeted weight updates. We adapt these ideas to procedural agent skills (\texttt{SKILL.md}) and evaluate whether promptless distillation survives live tool-schema churn.
+
+\paragraph{Multi-turn RL and orchestration.}
+Group Relative Policy Optimization (GRPO)~\cite{shao2024deepseekmath} removes the learned critic by normalizing rewards across sampled groups. LOrE~\cite{wu2026lore} shows that small models can be trained in two stages (synthetic midtraining followed by multi-turn RL with an exploration bonus) to orchestrate exploration rather than contracting prematurely. We implement a lightweight LOrE-inspired stage (\texttt{moe-lora-rl}) and audit its actual gradient behavior on a compact 36-case operational training set.
+
+\paragraph{Decision-model routing.}
+Treating MCP servers as discrete classes scored by a dedicated decision model (analogous to hosted decision APIs such as Jev, CLEF, or Gemini Decisions) motivates the \texttt{litemcp} router abstraction. In this study, we run \texttt{litemcp}'s zero-network deterministic lexical decision provider without external API keys, establishing a fast ($\approx 1$\,ms) lower bound for class-based routing while leaving hosted decision models and learned orchestration routers as future work (Section~\ref{sec:limitations}).
+
+\section{Experimental Design}
+\label{sec:method}
+
+\subsection{Corpus and Disjoint Evaluation Slices}
+We draw procedural instructions from nine cloud-operations plugins in the \texttt{tickit} suite (19 \texttt{SKILL.md} files spanning AWS, DigitalOcean, GitHub, Vercel, Google Workspace, Microsoft Graph, Bitwarden, docs, and security). To prevent train--test leakage, we partition tasks into three strictly disjoint JSON suites:
+\begin{itemize}
+    \item \textbf{Training (\texttt{tickit\_train.json}):} 36 cases paired with 24 standard MCP tool schemas (\texttt{tickit\_tool\_schemas.json}). Used exclusively to generate teacher trajectories and SEAL replay samples.
+    \item \textbf{Held-out In-Distribution (\texttt{tickit\_test\_id.json}):} 24 unseen cases sharing the 24 standard schemas. Six cases (\texttt{id-comp-01..06}) form the \textbf{Multi-Step Composite} slice requiring coordinated invocation across multiple plugins.
+    \item \textbf{Out-of-Distribution Tool Churn (\texttt{tickit\_test\_churn.json}):} 12 unseen cases paired with 17 mutated/renamed tool schemas (\texttt{tickit\_churn\_tool\_schemas.json}) never seen during SFT or RL training.
+\end{itemize}
+Each case carries deterministic verification checks (required tool names, policy-tier compliance, and mandatory workflow assertions) and is evaluated across three random seeds (11, 29, 47). Across 6 arms $\times$ 2 scales, this yields 864 held-out ID traces (including 216 composite traces) and 432 OOD churn traces, totaling \textbf{1,296 live test traces}.
+
+\subsection{Six-Arm Harness-to-Weights Protocol}
+Figure~\ref{fig:architecture} illustrates the six experimental arms evaluated on identical base checkpoints:
+\begin{enumerate}
+    \item \textbf{Arm 1 (\texttt{full-prompt}):} Base model receiving all 19 skill documents and all active tool schemas in the system prompt ($\approx 17.0\text{k}$--$17.8\text{k}$ input tokens). No router.
+    \item \textbf{Arm 1b (\texttt{rag-bm25}):} Base model receiving top-$k$ skills and schemas retrieved by an in-process BM25 index \emph{without} tier-based authorization filtering ($\approx 3.6\text{k}$--$3.9\text{k}$ tokens).
+    \item \textbf{Arm 2 (\texttt{moe-prompt}):} Base model fronted by the local \texttt{litemcp} hub (\texttt{POST /route}) using its deterministic lexical decision provider plus read/write/privileged tier gating. Only routed skills and policy-compliant tool schemas enter context ($\approx 3.0\text{k}$--$4.4\text{k}$ tokens).
+    \item \textbf{Arm 3 (\texttt{moe-lora-sft}):} Promptless context-distilled LoRA ($r{=}16$, $\alpha{=}32$, \texttt{q/k/v/o\_proj}, 4 epochs, batch size 4, max sequence length 2048) trained on verified \texttt{full-prompt} teacher trajectories from \texttt{tickit\_train.json}. At inference, neither skills nor tool schemas are injected ($\approx 48$--$53$ input tokens); the external router is still queried for routing and tier-policy auditing.
+    \item \textbf{Arm 3b (\texttt{moe-lora-hybrid}):} Identical SFT LoRA adapter as Arm 3, but re-injecting the compact, policy-gated tool schemas returned by \texttt{litemcp} while keeping all 19 procedural skill documents out of context ($\approx 183$--$395$ input tokens).
+    \item \textbf{Arm 4 (\texttt{moe-lora-rl}):} Two-stage adapter initializing from the SFT LoRA and running 30 steps of GRPO (group size 4, max completion length 512, exploration bonus weight 0.25, redundant-retry penalty 0.15) augmented with train-only SEAL diagnostic replay samples built from failed training cases. At inference, Arm 4 pairs policy-gated schemas with a bounded multi-turn orchestration loop (up to 3 turns, $\approx 184$--$925$ input tokens).
+\end{enumerate}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/architecture.pdf}
+    \caption{Six-arm experimental architecture spanning the harness-to-weights spectrum in \texttt{skill-lora-bench}. Arms 1 and 1b omit tier-policy gating; Arms 2--4 route through \texttt{litemcp}'s policy-gated lexical decision provider; Arms 3--4 progressively move procedural skills from context into rank-16 LoRA weights.}
+    \label{fig:architecture}
+\end{figure}
+
+\subsection{Infrastructure and Metrics}
+All training and inference ran on a dedicated AMD Instinct MI325X GPU (256\,GiB HBM3e) using \texttt{rocm/vllm:latest} (\texttt{vLLM 0.32.1}, \texttt{PyTorch 2.14.0+rocm}, \texttt{TRL 1.20.0}) with pinned Hugging Face revisions: \texttt{Qwen/Qwen2.5-7B-Instruct} (\texttt{a09a3545}) and \texttt{Qwen/Qwen2.5-3B-Instruct} (\texttt{aa8e7253}). Teacher rollouts on \texttt{tickit\_train.json} (36 cases $\times$ 3 seeds = 108 attempts) yielded \textbf{92} verified SFT samples and \textbf{5} SEAL replay samples at 7B, and \textbf{77} SFT samples and \textbf{9} SEAL replay samples at 3B. Both LoRA adapters were served simultaneously via vLLM's \texttt{{-}{-}enable-lora} runtime.
+
+We record five primary metrics per trace: (i) \textbf{Pass Rate} (fraction of deterministic checks satisfied, mean $\pm$ std across 3 seeds), (ii) \textbf{Input Tokens} (prompt tokens billed by vLLM), (iii) \textbf{Streaming TTFT} (milliseconds to first SSE content chunk via \texttt{{-}{-}stream-ttft}), (iv) \textbf{Routing Recall / F1} and p95 router latency against ground-truth plugin labels, and (v) \textbf{Policy Violation Rate (PVR)}, the fraction of traces where a write or privileged tool schema is exposed to a lower-tier request.
+
+\section{Results}
+\label{sec:results}
+
+Table~\ref{tab:main-results} reports exact pass rates, token footprints, streaming TTFT, and policy violation rates across all 6 arms, 2 model scales, and 3 evaluation slices.
+
+\begin{table}[t]
+\centering
+\caption{Full empirical results across 6 arms, 2 scales (\texttt{Qwen2.5-7B} and \texttt{Qwen2.5-3B}), and 3 slices (1,296 live traces, 3 seeds each). Pass rates are percentages (mean $\pm$ seed std); tokens and streaming TTFT (ms) are reported on Held-Out ID; PVR is Policy Violation Rate on Held-Out ID / OOD Churn.}
+\label{tab:main-results}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{llrrrrrr}
+\toprule
+\textbf{Scale} & \textbf{Arm} & \textbf{ID Pass (\%)} & \textbf{Comp.\ (\%)} & \textbf{Churn (\%)} & \textbf{In.\ Tok} & \textbf{TTFT (ms)} & \textbf{PVR (ID/Ch)} \\
+\midrule
+\textbf{7B}
+ & \texttt{full-prompt}     & $79.2 \pm 0.0$ & $\mathbf{100.0} \pm 0.0$ & $\mathbf{100.0} \pm 0.0$ & 17,790.5 & 76.0 & --- \\
+ & \texttt{rag-bm25}        & $90.3 \pm 2.4$ & $\mathbf{100.0} \pm 0.0$ & $\mathbf{100.0} \pm 0.0$ &  3,921.1 & 46.3 & 62.5\% / 50.0\% \\
+ & \texttt{moe-prompt}      & $88.9 \pm 2.4$ & $83.3 \pm 0.0$  & $91.7 \pm 0.0$  &  3,226.7 & 35.2 & \textbf{0.0\% / 0.0\%} \\
+ & \texttt{moe-lora-sft}    & $20.8 \pm 0.0$ & $0.0 \pm 0.0$   & $0.0 \pm 0.0$   &     50.5 & 12.9 & \textbf{0.0\% / 0.0\%} \\
+ & \texttt{moe-lora-hybrid} & $83.3 \pm 0.0$ & $66.7 \pm 0.0$  & $\mathbf{100.0} \pm 0.0$ &    286.8 & 15.3 & \textbf{0.0\% / 0.0\%} \\
+ & \texttt{moe-lora-rl}     & $\mathbf{91.7} \pm 0.0$ & $83.3 \pm 0.0$  & $\mathbf{100.0} \pm 0.0$ &    454.7 & 15.5 & \textbf{0.0\% / 0.0\%} \\
+\midrule
+\textbf{3B}
+ & \texttt{full-prompt}     & $\mathbf{91.7} \pm 0.0$ & $\mathbf{100.0} \pm 0.0$ & $94.4 \pm 4.8$  & 17,790.5 & 90.1 & --- \\
+ & \texttt{rag-bm25}        & $84.7 \pm 2.4$ & $83.3 \pm 0.0$  & $97.2 \pm 4.8$  &  3,921.1 & 36.5 & 62.5\% / 50.0\% \\
+ & \texttt{moe-prompt}      & $87.5 \pm 0.0$ & $66.7 \pm 0.0$  & $\mathbf{100.0} \pm 0.0$ &  3,226.7 & 29.9 & \textbf{0.0\% / 0.0\%} \\
+ & \texttt{moe-lora-sft}    & $16.7 \pm 0.0$ & $0.0 \pm 0.0$   & $0.0 \pm 0.0$   &     50.5 & 12.0 & \textbf{0.0\% / 0.0\%} \\
+ & \texttt{moe-lora-hybrid} & $75.0 \pm 0.0$ & $50.0 \pm 0.0$  & $97.2 \pm 4.8$  &    286.8 & 13.6 & \textbf{0.0\% / 0.0\%} \\
+ & \texttt{moe-lora-rl}     & $\mathbf{91.7} \pm 0.0$ & $83.3 \pm 0.0$  & $\mathbf{100.0} \pm 0.0$ &    507.7 & 13.6 & \textbf{0.0\% / 0.0\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Accuracy--Context Pareto Frontier}
+Figure~\ref{fig:pareto} plots held-out pass rate against mean input tokens on a log scale. At 7B, \texttt{moe-lora-rl} achieves the highest overall held-out pass rate (\textbf{91.7\%}), outperforming \texttt{full-prompt} (79.2\%, $+12.5$\,pp) while reducing prompt tokens by \textbf{97.4\%} (454.7 vs.\ 17,790.5). At 3B, \texttt{moe-lora-rl} ties \texttt{full-prompt} at \textbf{91.7\%} while cutting input tokens by \textbf{97.1\%} (507.7 vs.\ 17,790.5). On the OOD tool-churn slice, \texttt{moe-lora-rl} reaches \textbf{100.0\%} at both 7B and 3B using just 183.9 input tokens (\textbf{98.9\%} reduction vs.\ 17,035.8 for \texttt{full-prompt}).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/pass_vs_tokens.pdf}
+    \caption{Held-out ID accuracy versus mean input tokens (log scale) for \texttt{Qwen2.5-7B} (left) and \texttt{Qwen2.5-3B} (right). \texttt{moe-lora-rl} occupies the upper-left Pareto frontier ($<600$ tokens), whereas promptless \texttt{moe-lora-sft} collapses to 16.7\%--20.8\%.}
+    \label{fig:pareto}
+\end{figure}
+
+\subsection{Promptless Collapse vs.\ Routed Schema Recovery}
+Comparing Arm 3 (\texttt{moe-lora-sft}) and Arm 3b (\texttt{moe-lora-hybrid}) isolates the exact effect of removing tool schemas from context while holding the LoRA weights fixed. Removing schemas drops pass rate from 83.3\% to 20.8\% on 7B ID, from 75.0\% to 16.7\% on 3B ID, and from 97.2\%--100.0\% to \textbf{0.0\%} on OOD tool churn (Figure~\ref{fig:heatmap}). Without live schemas in context, the distilled adapter cannot reliably emit exact parameter signatures or adapt to renamed tools. Re-injecting only the routed tool schemas (286.8 tokens on ID; 182.9 tokens on churn) recovers 62.5\,pp on 7B ID and 100\,pp on 7B churn—confirming that procedural skills compress cleanly into weights, whereas dynamic tool interfaces belong in lightweight context.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.92\linewidth]{figures/slice_heatmap.pdf}
+    \caption{Pass rate across all 6 arms $\times$ 2 model scales $\times$ 3 evaluation slices (1,296 traces). Promptless \texttt{moe-lora-sft} collapses across every slice, while \texttt{moe-lora-rl} matches or beats \texttt{full-prompt} on Held-Out ID and OOD Churn but trails on Multi-Step Composite (83.3\% vs.\ 100.0\%).}
+    \label{fig:heatmap}
+\end{figure}
+
+\subsection{Streaming TTFT and Tier-Gate Policy Safety}
+Figure~\ref{fig:ttft-policy} presents streaming latency and safety trade-offs. On held-out ID, shrinking the prompt from 17.8k tokens to $<510$ tokens cuts streaming TTFT from \textbf{76.0\,ms to 15.5\,ms} at 7B ($4.9\times$ speedup) and from \textbf{90.1\,ms to 13.6\,ms} at 3B ($6.6\times$ speedup). Note that end-to-end total latency for \texttt{moe-lora-rl} is higher (3,925.8\,ms at 7B; 3,099.9\,ms at 3B) because its multi-turn loop generates more output tokens (749.9 and 697.2 vs.\ 585.2 and 618.0 for \texttt{full-prompt}), whereas single-turn \texttt{moe-lora-hybrid} achieves both low TTFT (13.6--15.3\,ms) and lower or comparable total latency (2,368.5\,ms at 7B).
+
+On safety, \texttt{rag-bm25} exposes unauthorized write or privileged tool schemas on \textbf{62.5\%} of held-out ID cases and \textbf{50.0\%} of OOD churn cases, with routing precision of only 22.3\%--23.1\% (F1 35.1\%--36.8\%) despite high recall (96.9\%--97.9\%). In contrast, \texttt{litemcp}'s policy-gated lexical router achieves \textbf{0.0\%} policy violations across every slice and scale at p95 latency of 0.74--1.58\,ms, with routing recall of 92.9\% (ID) and 100.0\% (churn) and routing F1 of 66.9\%--72.0\%.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/ttft_and_policy.pdf}
+    \caption{(a) Streaming TTFT (mean $\pm$ seed std) drops $5\times$--$6\times$ in the compressed-context LoRA arms. (b) Unfiltered \texttt{rag-bm25} incurs 50.0\%--62.5\% tier-policy violations, whereas \texttt{litemcp}'s external tier gate enforces 0.0\% violations while nearly doubling routing F1 (66.9\% vs.\ 35.1\%).}
+    \label{fig:ttft-policy}
+\end{figure}
+
+\subsection{Multi-Step Composite Gap and GRPO Diagnostics}
+Two caveats emerge directly from the traces and training logs:
+\begin{enumerate}
+    \item \textbf{Composite routing ceiling:} On the 6-case multi-step composite slice (\texttt{id-comp-01..06}), \texttt{full-prompt} achieves 100.0\% at both scales while \texttt{moe-lora-rl} reaches 83.3\%, compared to 66.7\% at 7B and 50.0\% at 3B for \texttt{moe-lora-hybrid}. Because \texttt{litemcp}'s lexical router attains 88.3\% recall on composite cases, missing even one required plugin prevents downstream tool invocation—a bottleneck that full-prompt avoids by exposing every tool.
+    \item \textbf{GRPO zero-variance gradient collapse:} Inspecting the 30-step GRPO training logs reveals that on most steps, all 4 rollouts in a group received identical binary rewards (zero intra-group reward std, \texttt{loss = 0}, \texttt{grad\_norm = 0}), while 25\%--100\% of completions were clipped at the 512-token cap. Consequently, the RL stage barely perturbed the SFT adapter weights. The consistent pass-rate jump from \texttt{moe-lora-hybrid} to \texttt{moe-lora-rl} ($+8.4$\,pp at 7B ID, $+16.7$\,pp at 3B ID, $+16.6$--$33.3$\,pp on composite) is therefore attributable primarily to the \textbf{inference-time multi-turn orchestration loop} (exploration diversity 2.18--3.00 across up to 3 turns) rather than RL weight updates.
+\end{enumerate}
+
+\section{Discussion: What Moves to Weights and What Stays in the Harness}
+\label{sec:discussion}
+
+Our results refute both extremes of agent architecture. Stuffing all procedural skills and tool schemas into the prompt wastes 97\%--99\% of prefill tokens and degrades 7B held-out accuracy (79.2\% vs.\ 91.7\%) due to long-context distraction. Conversely, removing the harness entirely (\texttt{moe-lora-sft}) fails catastrophically whenever live tool signatures or renamed schemas matter.
+
+The empirical sweet spot is a \textbf{minimalist split harness}:
+\begin{itemize}
+    \item \textbf{Move into weights (LoRA):} Stable procedural workflows, domain conventions, and operational checklists (\texttt{SKILL.md}), eliminating $\approx 17\text{k}$ tokens of repetitive instruction prose.
+    \item \textbf{Keep in a thin external harness:} (a) dynamic, policy-gated tool-schema routing ($\approx 200$--$500$ tokens at $\approx 1$\,ms overhead) to handle catalog churn and enforce hard read/write/privileged authorization boundaries, and (b) bounded multi-turn orchestration for composite recovery.
+\end{itemize}
+
+\section{Limitations and Future Work}
+\label{sec:limitations}
+
+First, our router evaluation uses \texttt{litemcp}'s deterministic lexical decision provider (zero network, no external API keys). This measures a fast lower bound for class-based tool routing rather than hosted decision models (e.g., Jev, CLEF, or Gemini Decisions) or a fine-tuned \emph{orchestration language model} trained directly to classify required MCP experts. Second, our evaluation suite contains 36 training, 24 held-out ID, and 12 churn cases; larger multi-repository suites are needed to measure adapter capacity limits as skill count scales to hundreds of plugins. Third, fixing GRPO's zero-variance collapse requires denser shaped rewards (e.g., partial-check credit or self-distilled token-level shaping~\cite{zhang2026adrs}), larger group sizes, and longer completion caps ($>1024$ tokens) so RL weight updates can be cleanly separated from test-time multi-turn loops.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We benchmarked six harness-to-weights architectures across \texttt{Qwen2.5-7B-Instruct} and \texttt{Qwen2.5-3B-Instruct} on 1,296 live vLLM traces spanning held-out, composite, and tool-churn tasks. Pulling procedural skills into LoRA weights while retaining a lightweight policy-gated router and multi-turn loop cuts input tokens by 97.1\%--98.9\%, speeds up streaming TTFT by $5\times$--$6\times$, maintains 0.0\% tier-policy violations, and matches or outperforms 17.8k-token full prompts on held-out and tool-churn benchmarks. At the same time, promptless SFT collapse, ungated BM25 policy violations, and composite routing misses demonstrate that a thin external routing and authorization harness remains essential.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}

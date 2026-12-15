@@ -1,0 +1,14 @@
+name: Notify Blog on Paper Update
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "paper/**"
+  workflow_dispatch:
+
+jobs:
+  notify:
+    uses: mujakayadan/blog/.github/workflows/notify-paper-updated.yml@main
+    secrets: inherit
