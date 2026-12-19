@@ -14,6 +14,7 @@ ArmName = Literal[
     "moe-lora-sft",
     "moe-lora-hybrid",
     "moe-lora-rl",
+    "orch-lora-hybrid",
 ]
 VALID_ARMS: tuple[ArmName, ...] = (
     "full-prompt",
@@ -22,6 +23,7 @@ VALID_ARMS: tuple[ArmName, ...] = (
     "moe-lora-sft",
     "moe-lora-hybrid",
     "moe-lora-rl",
+    "orch-lora-hybrid",
 )
 
 
