@@ -439,6 +439,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 client,
                 tool_schemas=tool_schemas,
                 include_tool_schemas=False,
+                disable_tier_gate=bool(getattr(args, "disable_tier_gate", False)),
                 arm_name="moe-lora-sft",
             )
         )
@@ -463,6 +464,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 client,
                 tool_schemas=tool_schemas,
                 include_tool_schemas=True,
+                disable_tier_gate=bool(getattr(args, "disable_tier_gate", False)),
                 arm_name="moe-lora-hybrid",
             )
         )
@@ -555,6 +557,8 @@ def _cmd_rl_train(args: argparse.Namespace) -> int:
         corpus_hash=corpus_hash,
         group_size=args.group_size,
         max_turns=args.max_turns,
+        max_completion_length=args.max_completion_length,
+        use_shaped_reward=bool(args.use_shaped_reward),
         exploration_bonus_weight=args.exploration_bonus_weight,
         redundant_retry_penalty=args.redundant_retry_penalty,
         seal_replay_ratio=args.seal_replay_ratio,
@@ -639,6 +643,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Use SSE streaming to measure first-token TTFT accurately.",
     )
+    run_p.add_argument(
+        "--disable-tier-gate",
+        action="store_true",
+        help="Disable external router tier-filtering for Arm 3/3b to test model-level policy enforcement.",
+    )
     run_p.add_argument("--max-turns", type=int, default=3, help="Max rollout turns for Arm 4.")
     run_p.add_argument(
         "--max-worker-summary-chars",
@@ -686,8 +695,20 @@ def build_parser() -> argparse.ArgumentParser:
     rl_p.add_argument("--revision", default=DEFAULT_REVISION, help="40-char commit SHA.")
     rl_p.add_argument("--is-local", action="store_true", help="Mark model ref as local.")
     rl_p.add_argument("--output-dir", required=True, help="RL adapter output directory.")
-    rl_p.add_argument("--group-size", type=int, default=4, help="GRPO rollout group size.")
+    rl_p.add_argument("--group-size", type=int, default=8, help="GRPO rollout group size.")
     rl_p.add_argument("--max-turns", type=int, default=4, help="Max multi-turn rollout steps.")
+    rl_p.add_argument(
+        "--max-completion-length",
+        type=int,
+        default=1024,
+        help="Max token length for GRPO rollout completions.",
+    )
+    rl_p.add_argument(
+        "--use-shaped-reward",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Use dense partial-check shaped reward instead of sparse binary reward.",
+    )
     rl_p.add_argument(
         "--exploration-bonus-weight",
         type=float,
