@@ -9,6 +9,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt  # ty: ignore[import-not-found]
 import numpy as np  # ty: ignore[import-not-found]
 
+plt.rcParams["pdf.use14corefonts"] = True
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROOT = REPO_ROOT / "results" / "paper-sweep-v2"
 OUT = Path(__file__).resolve().parent

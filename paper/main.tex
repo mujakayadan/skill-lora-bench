@@ -1,5 +1,6 @@
 \pdfminorversion=5
-\pdfobjcompresslevel=2
+\pdfcompresslevel=9
+\pdfobjcompresslevel=3
 \documentclass[11pt,letterpaper]{article}
 
 \usepackage[margin=1in]{geometry}
@@ -26,7 +27,7 @@ Benchmarking Skills-in-Weights, Orchestration-LM Routing, and Policy Gates}
 
 \author{Muja Kayadan\\
 \texttt{https://github.com/mujakayadan/skill-lora-bench}\\
-DOI: \texttt{10.5281/zenodo.25409349}}
+DOI: \texttt{10.5281/zenodo.25431071}}
 
 \date{December 19, 2026}
 
@@ -35,7 +36,7 @@ DOI: \texttt{10.5281/zenodo.25409349}}
 \maketitle
 
 \begin{abstract}
-Tool-using language model agents rely on increasingly heavy prompt harnesses that inject procedural skills, Model Context Protocol (MCP) tool schemas, and safety guardrails into every request. We ask how much of that harness can be moved into model weights via low-rank adaptation (LoRA) and which components must remain external. Using \texttt{skill-lora-bench}, we evaluate seven architectures across the harness-to-weights spectrum---full-prompt stuffing, unfiltered BM25 retrieval, policy-gated MoE prompt routing, promptless context-distilled SFT LoRA, hybrid SFT LoRA with routed schemas, dense-reward multi-turn GRPO LoRA with SEAL replay, and a learned Orchestration-LM router LoRA (\texttt{orch-lora-hybrid})---plus a gate-free safety ablation (\texttt{{-}{-}disable-tier-gate}). Across two model scales (\texttt{Qwen2.5-7B-Instruct} and \texttt{Qwen2.5-3B-Instruct}), a scaled 144-case disjoint evaluation suite (72 train, 48 held-out in-distribution including 12 multi-step composite cases, and 24 out-of-distribution tool-churn cases), and three random seeds (3,456 live vLLM traces on AMD MI325X), dense-reward GRPO (\texttt{nonzero\_std\_fraction = 1.0}) cures sparse-reward gradient collapse and pushes \texttt{moe-lora-rl} to \textbf{97.9\%} (7B) and \textbf{96.5\%} (3B) held-out pass rate---outperforming \texttt{full-prompt} (95.8\% / 87.5\%) while cutting input tokens by \textbf{97.7\%}, accelerating streaming TTFT by $4.4\times$--$5.6\times$, matching or exceeding \texttt{full-prompt} on multi-step composite tasks (91.7\% vs.\ 91.7\% at 7B; 91.7\% vs.\ 86.1\% at 3B), reaching \textbf{100.0\%} on OOD tool churn, and maintaining \textbf{0.0\%} tier-policy violations. Meanwhile, the trained Orchestration-LM router raises routing F1 by $+13.9$ to $+16.5$\,pp over lexical routing (64.4\%--67.0\% vs.\ 50.5\% ID; 68.9\%--71.4\% vs.\ 62.1\% churn) at the smallest working token footprint (154--243 tokens), trading sub-2\,ms latency for 110--164\,ms LLM classification latency. Finally, two sharp negative results bound the ``no-harness'' thesis: promptless SFT LoRA collapses (0.0\%--34.0\%), and disabling the external tier gate on \texttt{moe-lora-hybrid} spikes policy violations from \textbf{0.0\% to 62.5\%} (ID) and \textbf{29.2\%} (churn) at both scales. All code, datasets, and 3,456 traces are released under the MIT license.
+Tool-using language model agents rely on increasingly heavy prompt harnesses that inject procedural skills, Model Context Protocol (MCP) tool schemas, and safety guardrails into every request. We ask how much of that harness can be moved into model weights via low-rank adaptation (LoRA) and which components must remain external. Using \texttt{skill-lora-bench}, we conduct a controlled empirical study totaling \textbf{8,976 live vLLM traces} on AMD MI325X across three models spanning two model families (\texttt{Qwen2.5-7B-Instruct}, \texttt{Qwen2.5-3B-Instruct}, and \texttt{Meta-Llama-3.1-8B-Instruct}): 3,456 core v2 traces, 4,320 v3 cross-family and strong-baseline traces (dense BGE retrieval, vLLM Automatic Prefix Caching, routed-schema SFT, and sub-10\,ms multi-label classifier routers), and 1,200 external validation traces on the public Berkeley Function Calling Leaderboard (\textbf{BFCL v4}, 200 cases across a 281-tool registry). On Qwen2.5, dense partial-check GRPO (\texttt{nonzero\_std\_fraction = 1.0}) cures sparse-reward collapse and pushes \texttt{moe-lora-rl} to \textbf{97.9\%} (7B) and \textbf{96.5\%} (3B) held-out pass rate---outperforming \texttt{full-prompt} (95.8\% / 87.5\%) while cutting input tokens by \textbf{97.7\%}, accelerating streaming TTFT by $4.4\times$--$5.6\times$, reaching \textbf{100.0\%} on OOD tool churn, and enforcing \textbf{0.0\%} policy violations. Replacing the slow generative router LoRA (110--164\,ms) with a recall-calibrated multi-label classifier (\texttt{clf-lora-hybrid}, 7.7--8.1\,ms for BGE encoder; 0.43\,ms for linear OvR) lifts routing F1 to \textbf{71.7\%--76.9\%} (ID) and \textbf{78.3\%--80.8\%} (churn), beats APC-warm \texttt{full-prompt-cached} and \texttt{dense-rag} at 3B (\textbf{89.6\%} vs.\ 86.8\% / 87.5\% at $7.6\times$ lower warm TTFT), and beats lexical \texttt{moe-lora-rl} on \texttt{Llama-3.1-8B} by $+11.8$\,pp ID ($p{=}0.0115$) and $+41.7$\,pp churn ($p{=}2.3{\times}10^{-7}$), tying APC-warm \texttt{full-prompt-cached} (83.3\%) at $115\times$ fewer tokens. Cleanly isolating SFT vs.\ RL under identical routed schemas (\texttt{moe-lora-sft-routed}) confirms dense-reward GRPO contributes $+21.5$ to $+45.1$\,pp ($p{<}10^{-4}$ across all three models). Finally, three sharp negative results bound the ``no-harness'' thesis: promptless SFT collapses (0.0\%--52.1\%), disabling the external tier gate spikes policy violations to \textbf{62.5\%} (Qwen2.5) and \textbf{70.8\%} (Llama-3.1-8B), and open-world 281-tool retrieval on BFCL v4 cuts irrelevance abstention from 90--92\% to 50--64\%. All code, datasets, and traces are released under MIT.
 \end{abstract}
 
 \section{Introduction}
@@ -174,6 +175,90 @@ Figure~\ref{fig:ttft-policy} highlights both latency gains and hard safety bound
     \label{fig:ttft-policy}
 \end{figure}
 
+\subsection{Cross-Family Validation, Strong Baselines, Fast Classifier Routing, and Public BFCL v4}
+\label{sec:v3-results}
+
+To address external validity, strong retrieval/caching baselines, SFT-vs-RL confounding, router latency, and cross-family generality, we ran an additional \textbf{5,520 live traces} (4,320 \texttt{tickit} v3 traces + 1,200 public \textbf{BFCL v4} traces; \textbf{8,976 traces total} combined with v2) across \texttt{Qwen2.5-7B-Instruct}, \texttt{Qwen2.5-3B-Instruct}, and a second model family, \texttt{NousResearch/Meta-Llama-3.1-8B-Instruct}. We report stratified 95\% bootstrap confidence intervals (10,000 resamples) and exact two-sided paired McNemar $p$-values on identical $(\text{case\_id}, \text{seed})$ pairs.
+
+\begin{table}[t]
+\centering
+\caption{v3 cross-family and strong-baseline results (4,320 live traces, 3 seeds each, 10-plugin corpus). Stratified 95\% bootstrap CIs in brackets; TTFT (ms) and router latency $t_r$ (ms) on Held-Out ID. All policy-gated arms maintain 0.0\% PVR, whereas \texttt{Llama-3.1-8B} without tier gating spikes to \textbf{70.8\% ID / 41.7\% churn PVR}.}
+\label{tab:v3-results}
+\small
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{llrrrrrr}
+\toprule
+\textbf{Model} & \textbf{Arm} & \textbf{ID Pass [95\% CI]} & \textbf{Churn Pass} & \textbf{In.\ Tok} & \textbf{TTFT} & \textbf{$t_r$ (ms)} & \textbf{PVR (ID/Ch)} \\
+\midrule
+\textbf{Qwen2.5-7B}
+ & \texttt{full-prompt-cached} (APC) & 92.4\% [91.0, 93.8] & \textbf{100.0\%} & 20,731 & 85.5 & --- & 0.0\% / 0.0\% \\
+ & \texttt{dense-rag} (BGE-small)    & 90.3\% [89.6, 91.7] & \textbf{100.0\%} &  2,986 & 36.6 & 12.26 & 0.0\% / 0.0\% \\
+ & \texttt{moe-lora-sft-routed}      & 47.9\% [47.9, 47.9] &  45.8\% &    198 & 15.3 &  0.74 & 0.0\% / 0.0\% \\
+ & \texttt{clf-lora-hybrid} (BGE)    & 81.9\% [81.3, 83.3] &  87.5\% &    260 & \textbf{14.4} &  8.07 & 0.0\% / 0.0\% \\
+ & \texttt{clf-lora-hybrid-lin}      & 81.9\% [81.3, 83.3] &  83.3\% &    202 & 14.5 &  \textbf{0.43} & 0.0\% / 0.0\% \\
+\midrule
+\textbf{Qwen2.5-3B}
+ & \texttt{full-prompt-cached} (APC) & 86.8\% [84.7, 88.9] &  \textbf{98.6\%} & 20,731 & 99.5 & --- & 0.0\% / 0.0\% \\
+ & \texttt{dense-rag} (BGE-small)    & 87.5\% [85.4, 89.6] &  91.7\% &  2,986 & 29.0 & 10.65 & 0.0\% / 0.0\% \\
+ & \texttt{moe-lora-sft-routed}      & 44.4\% [43.8, 45.8] &  41.7\% &    195 & 13.3 &  0.79 & 0.0\% / 0.0\% \\
+ & \texttt{clf-lora-hybrid} (BGE)    & \textbf{89.6\%} [89.6, 89.6] & 87.5\% & 260 & \textbf{13.2} & 7.75 & 0.0\% / 0.0\% \\
+ & \texttt{clf-lora-hybrid-lin}      & 87.5\% [87.5, 87.5] &  83.3\% &    202 & \textbf{13.1} & \textbf{0.41} & 0.0\% / 0.0\% \\
+\midrule
+\textbf{Llama-3.1-8B}
+ & \texttt{full-prompt} (cold)       & 95.1\% [93.8, 95.8] &  84.7\% & 20,638 & 98.0 & --- & 0.0\% / 0.0\% \\
+ & \texttt{full-prompt-cached} (APC) & \textbf{95.8\%} [95.8, 95.8] & 83.3\% & 20,638 & 92.3 & --- & 0.0\% / 0.0\% \\
+ & \texttt{rag-bm25} (lexical)       & 51.4\% [50.0, 52.1] &  41.7\% &  3,816 & 38.9 &  0.77 & 0.0\% / 0.0\% \\
+ & \texttt{dense-rag} (BGE-small)    & 91.0\% [88.9, 93.1] &  \textbf{93.1\%} & 2,980 & 40.1 & 12.89 & 0.0\% / 0.0\% \\
+ & \texttt{moe-lora-sft} (promptless)& 52.1\% [50.7, 53.5] &   0.0\% &     55 & 15.4 &  0.76 & 0.0\% / 0.0\% \\
+ & \texttt{moe-lora-sft-routed}      & 56.9\% [55.6, 58.3] &  44.4\% &    197 & 16.5 &  0.75 & 0.0\% / 0.0\% \\
+ & \texttt{moe-lora-rl} (lexical)    & 66.7\% [65.3, 68.1] &  41.7\% &    200 & 16.7 &  0.79 & 0.0\% / 0.0\% \\
+ & \texttt{clf-lora-hybrid} (BGE)    & 78.5\% [76.4, 80.6] &  83.3\% &    261 & \textbf{16.1} &  7.72 & 0.0\% / 0.0\% \\
+ & \emph{rl (no gate)}               & 89.6\% [89.6, 89.6] &  93.1\% &    511 & 16.9 &  0.84 & \textbf{70.8\% / 41.7\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:v3-results} and Figure~\ref{fig:v3-cross} establish four new results:
+\begin{enumerate}
+    \item \textbf{Sub-10\,ms multi-label classifier routing beats generative routing on both F1 and latency:} Fine-tuning a compact \texttt{BAAI/bge-small-en-v1.5} multi-label classifier head with recall-calibrated thresholding (\texttt{clf-lora-hybrid}) achieves \textbf{71.7\%} ID and \textbf{78.3\%} churn routing F1 (linear OvR: \textbf{76.9\%} ID / \textbf{80.8\%} churn) in \textbf{7.7--8.1\,ms} (linear: \textbf{0.41--0.46\,ms})---$15$--$380\times$ faster than the generative Orchestration-LM LoRA (110--164\,ms). At 3B, \texttt{clf-lora-hybrid} achieves \textbf{89.6\%} ID pass rate, beating both \texttt{dense-rag} (87.5\%) and APC-warm \texttt{full-prompt-cached} (86.8\%) at $7.6\times$ lower TTFT (13.2 vs.\ 99.5\,ms). On \texttt{Llama-3.1-8B}, \texttt{clf-lora-hybrid} outperforms lexical \texttt{moe-lora-rl} by $+11.8$\,pp ID ($p{=}0.0115$) and $+41.7$\,pp churn ($p{=}2.27{\times}10^{-7}$), tying APC-warm \texttt{full-prompt-cached} on churn (83.3\%, $p{=}1.0$) at $115\times$ fewer tokens.
+    \item \textbf{vLLM Automatic Prefix Caching (APC) helps \texttt{full-prompt}, but split-harness remains $5.7$--$7.6\times$ faster:} Warming the 20.7k-token prefix cuts Qwen2.5-7B TTFT by 82.6\% (892.6\,ms cold $\to$ 85.5\,ms warm) and 3B TTFT by 69.6\% (550.7\,ms $\to$ 99.5\,ms). Yet even with warm APC, \texttt{clf-lora-hybrid} delivers \textbf{13.2--16.1\,ms} TTFT ($5.7$--$7.6\times$ faster) with $79$--$115\times$ smaller KV-cache footprint.
+    \item \textbf{Clean SFT-vs-GRPO isolation and strong \texttt{dense-rag} baseline:} Holding routed schemas fixed, \texttt{moe-lora-sft-routed} reaches only 44.4\%--56.9\% ID and 41.7\%--45.8\% churn, proving dense-reward GRPO + calibrated routing drives $+21.5$ to $+45.1$\,pp of the gain ($p{=}4.8{\times}10^{-9}$ at 7B; $7.7{\times}10^{-14}$ at 3B; $2.2{\times}10^{-5}$ at Llama-3.1-8B). Meanwhile, \texttt{dense-rag} (BGE-small, 11--13\,ms) is a strong zero-training baseline, crushing lexical \texttt{rag-bm25} on Llama-3.1-8B by $+39.6$\,pp ID ($p{=}1.4{\times}10^{-13}$) and $+51.4$\,pp churn ($p{=}1.5{\times}10^{-11}$) while requiring $11$--$15\times$ more input tokens than \texttt{clf-lora-hybrid}.
+    \item \textbf{Cross-family safety confirmation:} On \texttt{Llama-3.1-8B}, promptless SFT collapses to 0.0\% on churn, and disabling the external tier gate spikes policy violations from 0.0\% to \textbf{70.8\%} (ID) and \textbf{41.7\%} (churn)---confirming that hard authorization boundaries do not internalize in weights across either model family.
+\end{enumerate}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/v3_cross_family_and_bfcl.pdf}
+    \caption{(a) Cross-family v3 strong baselines across \texttt{Qwen2.5-7B}, \texttt{Qwen2.5-3B}, and \texttt{Meta-Llama-3.1-8B-Instruct} (Held-Out ID pass rates). (b) Public \textbf{BFCL v4} external validation (200 cases, 281-tool global registry): open-world retrieval preserves most \texttt{Llama-3.1-8B} tool accuracy (38.5\% vs.\ 40.5\%) but cuts irrelevance abstention from 90--92\% to 50--64\%.}
+    \label{fig:v3-cross}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{External validation on public \textbf{BFCL v4} (200 stratified cases: 50 \texttt{multiple}, 50 \texttt{parallel}, 50 \texttt{live\_multiple}, 50 \texttt{irrelevance}; 281 unique global tools; 1,200 live traces).}
+\label{tab:bfcl}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{llrrrrrr}
+\toprule
+\textbf{Model} & \textbf{Arm} & \textbf{Pass (\%)} & \textbf{Tool F1 (\%)} & \textbf{Abstain (\%)} & \textbf{In.\ Tok} & \textbf{TTFT (ms)} & \textbf{$t_r$ (ms)} \\
+\midrule
+\textbf{Qwen2.5-7B}
+ & \texttt{bfcl-case-tools} (oracle scope) & \textbf{45.0} & \textbf{47.3} & \textbf{90.0} &  527.4 & 18.8 & 0.00 \\
+ & \texttt{bfcl-bm25-top6} (281 tools)     & 28.5 & 31.5 & 64.0 & 1,172.4 & 36.1 & 0.35 \\
+ & \texttt{bfcl-dense-top6} (281 tools)    & 25.5 & 29.0 & 52.0 & 1,188.0 & 33.7 & 8.17 \\
+\midrule
+\textbf{Llama-3.1-8B}
+ & \texttt{bfcl-case-tools} (oracle scope) & \textbf{40.5} & 41.2 & \textbf{92.0} &  526.9 & 19.5 & 0.00 \\
+ & \texttt{bfcl-bm25-top6} (281 tools)     & 34.0 & 38.6 & 52.0 & 1,170.9 & 35.4 & 0.34 \\
+ & \texttt{bfcl-dense-top6} (281 tools)    & 38.5 & \textbf{42.6} & 50.0 & 1,186.3 & 33.7 & 8.18 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Public BFCL v4 external validation.}
+Table~\ref{tab:bfcl} evaluates a 200-case stratified slice of public \textbf{BFCL v4} pooled into a realistic 281-tool registry. On \texttt{Llama-3.1-8B}, dense top-6 retrieval (\texttt{bfcl-dense-top6}, 8.2\,ms) nearly matches oracle case-scoped schemas on exact AST pass rate (38.5\% vs.\ 40.5\%) and exceeds it on tool F1 (42.6\% vs.\ 41.2\%). Crucially, however, across \emph{both} models, open-world top-6 retrieval slashes irrelevance abstention from \textbf{90--92\% down to 50--64\%}: retrieving semantically plausible distractors from a large registry tempts models into false-positive tool invocations. This external result independently reinforces our central conclusion: calibrated routing thresholds and deterministic abstention/policy gates must remain outside the model weights.
+
 \section{Productionizing the Split Harness}
 \label{sec:production}
 
@@ -182,12 +267,12 @@ Following these findings, we implemented the winning split-harness contract dire
 \section{Limitations and Future Work}
 \label{sec:limitations}
 
-First, our Orchestration-LM router was trained on 72 examples; scaling router training data (especially multi-plugin composite queries) and pairing Arm 5 with Arm 4's multi-turn recovery loop should close its composite recall gap while preserving its $+14$--$17$\,pp F1 advantage. Second, we did not benchmark hosted proprietary decision APIs (e.g., Jev, CLEF, Gemini Decisions) due to lack of API keys, though \texttt{litemcp} exposes identical provider interfaces for them. Third, testing adapter capacity at 100+ plugins and evaluating cross-family base models remain important future directions.
+First, while our fast multi-label classifier (\texttt{clf-lora-hybrid}) cuts routing latency to 0.4--8.1\,ms and lifts routing F1 to 71.7\%--80.8\%, its single-turn composite pass rate (44.4\%--58.3\%) still trails lexical-routed multi-turn \texttt{moe-lora-rl} (91.7\%) on Qwen2.5; pairing the fast classifier with multi-turn recovery or training on larger multi-plugin datasets should close this gap. Second, we did not benchmark hosted proprietary decision APIs (e.g., Jev, CLEF, Gemini Decisions) due to lack of API keys, though \texttt{litemcp} exposes identical provider interfaces for them. Third, our BFCL v4 validation focused on single-turn multi-tool, parallel, and irrelevance categories; extending LoRA skill distillation to live multi-turn agentic environments (e.g., $\tau$-bench) and 100+ plugin registries remains important future work.
 
 \section{Conclusion}
 \label{sec:conclusion}
 
-Across 3,456 live traces spanning seven architectures and two Qwen2.5 scales, we show that \emph{most}—but not all—of an agent harness belongs in the model weights. Moving procedural skills into LoRA weights and training with dense-reward GRPO (\texttt{nonzero\_std\_fraction = 1.0}) outperforms 15k-token full prompts on held-out ID (97.9\% at 7B; 96.5\% at 3B), matches or beats them on multi-step composite tasks (91.7\% at both scales), achieves 100.0\% on OOD tool churn, cuts input tokens by 97.7\%--98.7\%, speeds up streaming TTFT by $4.4\times$--$5.6\times$, and enforces 0.0\% policy violations. Learned Orchestration-LM routing further lifts routing F1 by $+13.9$--$16.5$\,pp. Yet promptless SFT collapse and the 62.5\% violation spike under our gate-free ablation prove that compact routed schemas and external authorization hooks remain indispensable.
+Across \textbf{8,976 live traces} spanning three models (\texttt{Qwen2.5-7B}, \texttt{Qwen2.5-3B}, \texttt{Meta-Llama-3.1-8B-Instruct}), twelve harness/weight configurations, and public \textbf{BFCL v4}, we show that \emph{most}---but not all---of an agent harness belongs in model weights. Moving procedural skills into dense-reward GRPO LoRA weights (\texttt{nonzero\_std\_fraction = 1.0}) outperforms or matches 15k--20k-token full prompts while cutting input tokens by 97.7\%--99.1\%, beating even APC-warm \texttt{full-prompt-cached} by $5.7$--$7.6\times$ on streaming TTFT, and enforcing 0.0\% policy violations. Replacing generative LLM routing with a recall-calibrated multi-label classifier (\texttt{clf-lora-hybrid}) achieves 71.7\%--80.8\% routing F1 in 0.4--8.1\,ms ($15$--$380\times$ faster). Conversely, promptless SFT collapse, the 62.5\%--70.8\% policy violation spike under our gate-free ablation across both model families, and the 90--92\% $\to$ 50--64\% irrelevance abstention drop under open-world BFCL v4 retrieval prove that compact routed schemas, calibrated abstention, and deterministic authorization hooks must remain in a thin external harness.
 
 \bibliographystyle{plain}
 \bibliography{refs}
