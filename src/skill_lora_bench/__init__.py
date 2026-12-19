@@ -60,7 +60,9 @@ from skill_lora_bench.rl_train import (
     RLTrainConfig,
     SEALReplaySample,
     build_seal_replay_batch,
+    compute_nonzero_std_fraction,
     compute_rl_adapter_id,
+    compute_shaped_reward,
     train_rl_orchestrator,
 )
 from skill_lora_bench.rollout import (
@@ -160,9 +162,11 @@ __all__ = [
     "compute_adapter_id",
     "compute_corpus_hash",
     "compute_exploration_diversity",
+    "compute_nonzero_std_fraction",
     "compute_rl_adapter_id",
     "compute_router_adapter_id",
     "compute_routing_metrics",
+    "compute_shaped_reward",
     "distill_skill_adapter",
     "evaluate_response",
     "filter_schemas_by_tier",
