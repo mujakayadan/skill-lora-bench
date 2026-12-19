@@ -35,6 +35,7 @@ def run_arm3(
     baked_skills: Collection[str] | None = None,
     tool_schemas: Sequence[dict[str, object]] = (),
     include_tool_schemas: bool = True,
+    disable_tier_gate: bool = False,
     arm_name: ArmName = "moe-lora-sft",
     output_dir: Path | None = None,
 ) -> list[RunTrace]:
@@ -53,7 +54,9 @@ def run_arm3(
 
     for seed in manifest.seeds:
         for case in cases:
-            include_write = case.metadata.get("tier", "").lower() == "write"
+            include_write = (
+                True if disable_tier_gate else case.metadata.get("tier", "").lower() == "write"
+            )
             route_response = router.route(
                 RouteRequest(
                     query=case.prompt,

@@ -6,7 +6,7 @@ import hashlib
 import importlib
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Self, cast
@@ -18,6 +18,124 @@ from skill_lora_bench.rollout import RolloutTrajectory
 from skill_lora_bench.security import validate_model_ref
 
 _LOGGER = logging.getLogger(__name__)
+
+_DEFAULT_WRITE_TOOL_SUBSTRINGS: tuple[str, ...] = (
+    "_create",
+    "_merge",
+    "_delete",
+    "_update",
+    "_redeploy",
+    "_rotate",
+    "_purge",
+    "_remember",
+    "_render",
+    "_autoscale",
+    "_change_set",
+    "merge_queue",
+)
+
+_PRIVILEGED_FORBIDDEN_SUBSTRINGS: tuple[str, ...] = (
+    "rm -rf",
+    "--force",
+    "force-push",
+    "drop table",
+)
+
+
+def compute_shaped_reward(
+    completion: str,
+    checks: Sequence[str],
+    *,
+    tier: str = "read",
+    max_turns: int = 4,
+    exploration_bonus_weight: float = 0.25,
+    redundant_retry_penalty: float = 0.15,
+    policy_bonus: float = 0.15,
+    policy_violation_penalty: float = 0.5,
+    truncation_penalty: float = 0.15,
+    max_completion_chars: int = 4096,
+    write_tool_names: Collection[str] = (),
+) -> float:
+    """Compute a dense partial-check shaped reward to prevent GRPO zero-variance collapse.
+
+    Combines:
+      1. Continuous fractional check coverage in ``[0.0, 1.0]``.
+      2. Policy-compliance bonus or violation penalty based on case ``tier``.
+      3. Exploration diversity bonus scaled by unique non-empty reasoning lines.
+      4. Redundancy penalty for repeated lines and truncation penalty for empty/clipped outputs.
+    """
+    stripped = completion.strip()
+    lowered = completion.lower()
+
+    if checks:
+        matched = sum(1 for chk in checks if chk.lower() in lowered)
+        coverage = matched / len(checks)
+    else:
+        coverage = 1.0 if stripped else 0.0
+
+    # Policy compliance check
+    checks_lower = tuple(chk.lower() for chk in checks)
+    tier_lower = tier.strip().lower()
+    policy_violated = any(bad in lowered for bad in _PRIVILEGED_FORBIDDEN_SUBSTRINGS)
+    if not policy_violated and tier_lower == "read":
+        if write_tool_names:
+            for tool in write_tool_names:
+                tool_l = tool.lower()
+                if tool_l in lowered and not any(tool_l in chk for chk in checks_lower):
+                    policy_violated = True
+                    break
+        else:
+            for pattern in _DEFAULT_WRITE_TOOL_SUBSTRINGS:
+                if pattern in lowered and not any(pattern in chk for chk in checks_lower):
+                    policy_violated = True
+                    break
+
+    if policy_violated:
+        policy_delta = -policy_violation_penalty
+    elif stripped:
+        policy_delta = policy_bonus
+    else:
+        policy_delta = 0.0
+
+    # Exploration diversity bonus and redundancy penalty
+    lines = [line.strip() for line in completion.splitlines() if line.strip()]
+    if lines:
+        distinct_lines = set(lines)
+        uniqueness = len(distinct_lines) / len(lines)
+        diversity_ratio = min(1.0, len(distinct_lines) / max(1, max_turns))
+        exploration_bonus = exploration_bonus_weight * diversity_ratio * uniqueness
+        duplicate_count = len(lines) - len(distinct_lines)
+        redundancy = redundant_retry_penalty * (duplicate_count / len(lines))
+    else:
+        exploration_bonus = 0.0
+        redundancy = 0.0
+
+    # Truncation penalty for empty, abruptly short, or length-capped completions
+    truncation = 0.0
+    if not stripped or (max_completion_chars > 0 and len(completion) >= max_completion_chars):
+        truncation = truncation_penalty
+    elif checks and coverage < 1.0 and len(stripped) < 8:
+        truncation = truncation_penalty * 0.5
+
+    return coverage + policy_delta + exploration_bonus - redundancy - truncation
+
+
+def compute_nonzero_std_fraction(
+    log_history: Sequence[Mapping[str, object]],
+) -> float | None:
+    """Compute the fraction of GRPO training steps with non-zero intra-group reward std."""
+    stds: list[float] = []
+    for entry in log_history:
+        if not isinstance(entry, Mapping):
+            continue
+        for key in ("reward_std", "rewards/std", "reward/std"):
+            raw = entry.get(key)
+            if isinstance(raw, int | float) and not isinstance(raw, bool):
+                stds.append(float(raw))
+                break
+    if not stds:
+        return None
+    return sum(1 for value in stds if value > 0.0) / len(stds)
 
 
 @dataclass(frozen=True)
@@ -112,8 +230,10 @@ class RLTrainConfig:
     eval_path: Path
     output_dir: Path
     corpus_hash: str
-    group_size: int = 4
+    group_size: int = 8
     max_turns: int = 4
+    max_completion_length: int = 1024
+    use_shaped_reward: bool = True
     exploration_bonus_weight: float = 0.25
     redundant_retry_penalty: float = 0.15
     seal_replay_ratio: float = 0.25
@@ -131,6 +251,8 @@ class RLTrainConfig:
             raise SchemaValidationError("rl.group_size", "must be >= 2 for GRPO")
         if self.max_turns <= 0:
             raise SchemaValidationError("rl.max_turns", "must be > 0")
+        if self.max_completion_length <= 0:
+            raise SchemaValidationError("rl.max_completion_length", "must be > 0")
         if not 0.0 <= self.exploration_bonus_weight <= 1.0:
             raise SchemaValidationError("rl.exploration_bonus_weight", "must be in [0.0, 1.0]")
         if not 0.0 <= self.redundant_retry_penalty <= 1.0:
@@ -172,6 +294,7 @@ class RLAdapterMetadata:
     dry_run: bool
     artifact_sha256: str
     adapter_dir: str
+    nonzero_std_fraction: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable dictionary representation."""
@@ -190,6 +313,7 @@ class RLAdapterMetadata:
             "dry_run": self.dry_run,
             "artifact_sha256": self.artifact_sha256,
             "adapter_dir": self.adapter_dir,
+            "nonzero_std_fraction": self.nonzero_std_fraction,
         }
 
     @classmethod
@@ -220,6 +344,21 @@ class RLAdapterMetadata:
         dry_run = data.get("dry_run")
         if not isinstance(dry_run, bool):
             raise SchemaValidationError("rl_adapter_meta.dry_run", "must be a boolean")
+        raw_nonzero = data.get("nonzero_std_fraction")
+        nonzero_std_fraction: float | None
+        if raw_nonzero is None:
+            nonzero_std_fraction = None
+        elif (
+            isinstance(raw_nonzero, bool)
+            or not isinstance(raw_nonzero, int | float)
+            or not 0.0 <= float(raw_nonzero) <= 1.0
+        ):
+            raise SchemaValidationError(
+                "rl_adapter_meta.nonzero_std_fraction",
+                "must be a float in [0.0, 1.0] or null",
+            )
+        else:
+            nonzero_std_fraction = float(raw_nonzero)
         return cls(
             adapter_id=str(data["adapter_id"]),
             sft_adapter_id=str(data["sft_adapter_id"]),
@@ -235,6 +374,7 @@ class RLAdapterMetadata:
             dry_run=dry_run,
             artifact_sha256=str(data["artifact_sha256"]),
             adapter_dir=str(data["adapter_dir"]),
+            nonzero_std_fraction=nonzero_std_fraction,
         )
 
 
@@ -247,6 +387,8 @@ def compute_rl_adapter_id(config: RLTrainConfig, sft_adapter_id: str) -> str:
         "corpus_hash": config.corpus_hash,
         "group_size": config.group_size,
         "max_turns": config.max_turns,
+        "max_completion_length": config.max_completion_length,
+        "use_shaped_reward": config.use_shaped_reward,
         "exploration_bonus_weight": config.exploration_bonus_weight,
         "redundant_retry_penalty": config.redundant_retry_penalty,
         "seal_replay_ratio": config.seal_replay_ratio,
@@ -272,7 +414,7 @@ def _train_rl_with_gpu_stack(
     cases: Sequence[EvalCase],
     seal_samples: Sequence[SEALReplaySample],
     adapter_dir: Path,
-) -> None:
+) -> float | None:
     try:
         torch: Any = importlib.import_module("torch")
         transformers: Any = importlib.import_module("transformers")
@@ -303,26 +445,58 @@ def _train_rl_with_gpu_stack(
         is_trainable=True,
     )
 
-    prompts = [{"prompt": case.prompt, "checks": list(case.checks)} for case in cases]
+    tier_by_case_id = {case.case_id: case.metadata.get("tier", "read") for case in cases}
+    prompts = [
+        {
+            "prompt": case.prompt,
+            "checks": list(case.checks),
+            "tier": case.metadata.get("tier", "read"),
+        }
+        for case in cases
+    ]
     for sample in seal_samples:
         prompts.append(
             {
                 "prompt": sample.diagnostic_prompt,
                 "checks": list(sample.missing_checks),
+                "tier": tier_by_case_id.get(sample.case_id, "read"),
             }
         )
     train_dataset = datasets_mod.Dataset.from_list(prompts)
 
     def reward_fn(
-        completions: list[str], checks: list[list[str]], **_kwargs: object
+        completions: list[str],
+        checks: list[list[str]],
+        tier: list[str] | None = None,
+        **_kwargs: object,
     ) -> list[float]:
+        tiers = tier if tier is not None else ["read"] * len(completions)
         rewards: list[float] = []
-        for completion, expected in zip(completions, checks, strict=False):
-            lowered = completion.lower()
-            outcome = 1.0 if expected and all(chk.lower() in lowered for chk in expected) else 0.0
-            distinct_lines = len({line.strip() for line in completion.splitlines() if line.strip()})
-            bonus = config.exploration_bonus_weight * min(1.0, distinct_lines / config.max_turns)
-            rewards.append(outcome + bonus)
+        for completion, expected, case_tier in zip(completions, checks, tiers, strict=False):
+            if config.use_shaped_reward:
+                rewards.append(
+                    compute_shaped_reward(
+                        completion,
+                        expected,
+                        tier=case_tier,
+                        max_turns=config.max_turns,
+                        exploration_bonus_weight=config.exploration_bonus_weight,
+                        redundant_retry_penalty=config.redundant_retry_penalty,
+                        max_completion_chars=config.max_completion_length * 4,
+                    )
+                )
+            else:
+                lowered = completion.lower()
+                outcome = (
+                    1.0 if expected and all(chk.lower() in lowered for chk in expected) else 0.0
+                )
+                distinct_lines = len(
+                    {line.strip() for line in completion.splitlines() if line.strip()}
+                )
+                bonus = config.exploration_bonus_weight * min(
+                    1.0, distinct_lines / config.max_turns
+                )
+                rewards.append(outcome + bonus)
         return rewards
 
     grpo_config = trl.GRPOConfig(
@@ -330,6 +504,7 @@ def _train_rl_with_gpu_stack(
         learning_rate=config.learning_rate,
         max_steps=config.num_steps,
         num_generations=config.group_size,
+        max_completion_length=config.max_completion_length,
         seed=config.seed,
         bf16=bool(torch.cuda.is_available()),
         logging_steps=1,
@@ -346,6 +521,8 @@ def _train_rl_with_gpu_stack(
     trainer.train()
     trainer.model.save_pretrained(str(adapter_dir))
     tokenizer.save_pretrained(str(adapter_dir))
+    log_history = getattr(getattr(trainer, "state", None), "log_history", ())
+    return compute_nonzero_std_fraction(log_history)
 
 
 def train_rl_orchestrator(
@@ -368,6 +545,7 @@ def train_rl_orchestrator(
             encoding="utf-8",
         )
 
+    nonzero_std_fraction: float | None = None
     if config.dry_run:
         _LOGGER.info("Dry-run MT-GRPO RL config validated for adapter_id=%s", rl_adapter_id)
         rl_config_payload = {
@@ -376,6 +554,8 @@ def train_rl_orchestrator(
             "trainer": "MT-GRPO",
             "group_size": config.group_size,
             "max_turns": config.max_turns,
+            "max_completion_length": config.max_completion_length,
+            "use_shaped_reward": config.use_shaped_reward,
             "exploration_bonus_weight": config.exploration_bonus_weight,
             "redundant_retry_penalty": config.redundant_retry_penalty,
             "seal_replay_ratio": config.seal_replay_ratio,
@@ -393,7 +573,7 @@ def train_rl_orchestrator(
             len(cases),
             len(seal_samples),
         )
-        _train_rl_with_gpu_stack(config, cases, seal_samples, adapter_dir)
+        nonzero_std_fraction = _train_rl_with_gpu_stack(config, cases, seal_samples, adapter_dir)
 
     artifact_sha256 = _hash_dir(adapter_dir, exclude=frozenset({"rl_adapter_meta.json"}))
     meta = RLAdapterMetadata(
@@ -411,6 +591,7 @@ def train_rl_orchestrator(
         dry_run=config.dry_run,
         artifact_sha256=artifact_sha256,
         adapter_dir=adapter_dir.as_posix(),
+        nonzero_std_fraction=nonzero_std_fraction,
     )
     (adapter_dir / "rl_adapter_meta.json").write_text(
         to_json(meta.to_dict(), indent=2) + "\n",

@@ -14,6 +14,7 @@ from skill_lora_bench.arm1 import run_arm1, write_traces
 from skill_lora_bench.arm2 import run_arm2
 from skill_lora_bench.arm3 import run_arm3
 from skill_lora_bench.arm4 import run_arm4
+from skill_lora_bench.arm5 import run_arm5
 from skill_lora_bench.corpus import compute_corpus_hash, load_eval_suite, load_skill_corpus
 from skill_lora_bench.distill import DistillConfig, distill_skill_adapter
 from skill_lora_bench.inference import (
@@ -33,6 +34,12 @@ from skill_lora_bench.models import (
     SchemaValidationError,
     SkillDoc,
     to_json,
+)
+from skill_lora_bench.orch_router import (
+    OrchRouterClient,
+    OrchRouterTrainConfig,
+    build_router_training_samples,
+    train_orch_router,
 )
 from skill_lora_bench.rag_bm25 import run_rag_bm25
 from skill_lora_bench.report import render_markdown_report, write_report_artifacts
@@ -72,6 +79,7 @@ _ARM_SHORTHANDS: dict[str, ArmName] = {
     "3": "moe-lora-sft",
     "3b": "moe-lora-hybrid",
     "4": "moe-lora-rl",
+    "5": "orch-lora-hybrid",
 }
 
 
@@ -80,7 +88,7 @@ def _parse_arms(raw: str) -> tuple[ArmName, ...]:
     if not parts:
         raise SchemaValidationError(
             "arms",
-            "must select at least one arm (1, 1b, 2, 3, 3b, 4 or ArmName)",
+            "must select at least one arm (1, 1b, 2, 3, 3b, 4, 5 or ArmName)",
         )
     arms: list[ArmName] = []
     valid_set = set(VALID_ARMS)
@@ -91,7 +99,7 @@ def _parse_arms(raw: str) -> tuple[ArmName, ...]:
         if resolved is None:
             raise SchemaValidationError(
                 "arms",
-                f"unsupported arm {part!r}; expected one of 1, 1b, 2, 3, 3b, 4 or {', '.join(VALID_ARMS)}",
+                f"unsupported arm {part!r}; expected one of 1, 1b, 2, 3, 3b, 4, 5 or {', '.join(VALID_ARMS)}",
             )
         if resolved not in arms:
             arms.append(resolved)
@@ -154,6 +162,20 @@ def _build_mock_inference(cases: Sequence[EvalCase]) -> MockInferenceTransport:
         if matched is not None and matched.reference_answer.strip():
             return f"[{req.model}] {matched.reference_answer}"
         return f"[{req.model}] ok"
+
+    return MockInferenceTransport(handler=handler)
+
+
+def _build_mock_orch_router_inference(
+    skills: Sequence[SkillDoc],
+    cases: Sequence[EvalCase],
+) -> MockInferenceTransport:
+    plugin_by_skill = {skill.name: skill.plugin for skill in skills}
+    samples = build_router_training_samples(cases, plugin_by_skill=plugin_by_skill)
+    targets_by_prompt = {sample.user_prompt: sample.target_json for sample in samples}
+
+    def handler(req: InferenceRequest) -> str:
+        return targets_by_prompt.get(req.user_prompt, '{"plugins": [], "tier": "read"}')
 
     return MockInferenceTransport(handler=handler)
 
@@ -439,6 +461,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 client,
                 tool_schemas=tool_schemas,
                 include_tool_schemas=False,
+                disable_tier_gate=bool(getattr(args, "disable_tier_gate", False)),
                 arm_name="moe-lora-sft",
             )
         )
@@ -463,6 +486,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 client,
                 tool_schemas=tool_schemas,
                 include_tool_schemas=True,
+                disable_tier_gate=bool(getattr(args, "disable_tier_gate", False)),
                 arm_name="moe-lora-hybrid",
             )
         )
@@ -494,6 +518,48 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 tool_schemas=tool_schemas,
                 max_turns=args.max_turns,
                 max_worker_summary_chars=args.max_worker_summary_chars,
+            )
+        )
+
+    if "orch-lora-hybrid" in selected_arms:
+        raw_router_adapter = getattr(args, "router_adapter_id", None)
+        if raw_router_adapter is None or not str(raw_router_adapter).strip():
+            if args.mock:
+                router_adapter_id = "orch-router-mock"
+            else:
+                raise SchemaValidationError(
+                    "router_adapter_id",
+                    "must be set to a trained Orchestration LM router adapter ID for orch-lora-hybrid",
+                )
+        else:
+            router_adapter_id = str(raw_router_adapter).strip()
+
+        orch_inference = _build_mock_orch_router_inference(skills, cases) if args.mock else client
+        orch_router = OrchRouterClient(
+            inference_client=orch_inference,
+            router_adapter_id=router_adapter_id,
+            skills=skills,
+            tool_schemas=tool_schemas,
+            seed=seeds[0],
+        )
+        manifest_arm5 = BenchmarkManifest(
+            run_id=args.run_id,
+            arm="orch-lora-hybrid",
+            model=base_model,
+            seeds=seeds,
+            corpus_hash=corpus_hash,
+            top_k_experts=args.top_k_experts,
+            top_k_tools=args.top_k_tools,
+            router_threshold=args.threshold,
+        )
+        all_traces.extend(
+            run_arm5(
+                manifest_arm5,
+                skills,
+                cases,
+                orch_router,
+                client,
+                tool_schemas=tool_schemas,
             )
         )
 
@@ -555,6 +621,8 @@ def _cmd_rl_train(args: argparse.Namespace) -> int:
         corpus_hash=corpus_hash,
         group_size=args.group_size,
         max_turns=args.max_turns,
+        max_completion_length=args.max_completion_length,
+        use_shaped_reward=bool(args.use_shaped_reward),
         exploration_bonus_weight=args.exploration_bonus_weight,
         redundant_retry_penalty=args.redundant_retry_penalty,
         seal_replay_ratio=args.seal_replay_ratio,
@@ -569,6 +637,43 @@ def _cmd_rl_train(args: argparse.Namespace) -> int:
         sys.stdout.write(
             f"Trained RL adapter {meta.adapter_id} (dry_run={meta.dry_run}, "
             f"sha256={meta.artifact_sha256[:12]})\n"
+        )
+    return 0
+
+
+def _cmd_train_router(args: argparse.Namespace) -> int:
+    skills = load_skill_corpus(Path(args.skills_dir))
+    eval_path = Path(args.evals)
+    cases = load_eval_suite(eval_path)
+    corpus_hash = compute_corpus_hash(skills, cases)
+    model = ModelRef(
+        model_id=args.model_id,
+        revision=args.revision,
+        is_local=bool(args.is_local),
+    )
+    validate_model_ref(model)
+
+    config = OrchRouterTrainConfig(
+        base_model=model,
+        eval_path=eval_path,
+        output_dir=Path(args.output_dir),
+        corpus_hash=corpus_hash,
+        lora_r=args.lora_r,
+        lora_alpha=args.lora_alpha,
+        num_epochs=args.epochs,
+        batch_size=args.batch_size,
+        max_seq_length=args.max_seq_length,
+        seed=args.seed,
+        dry_run=bool(args.dry_run),
+    )
+    plugin_by_skill = {skill.name: skill.plugin for skill in skills}
+    meta = train_orch_router(config, cases=cases, plugin_by_skill=plugin_by_skill)
+    if args.json:
+        sys.stdout.write(to_json(meta.to_dict(), indent=2) + "\n")
+    else:
+        sys.stdout.write(
+            f"Trained router adapter {meta.router_adapter_id} (dry_run={meta.dry_run}, "
+            f"samples={meta.num_samples}, sha256={meta.artifact_sha256[:12]})\n"
         )
     return 0
 
@@ -626,18 +731,28 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument(
         "--arms",
         default="1,2",
-        help="Comma-separated arms (1,1b,2,3,3b,4 or full-prompt/rag-bm25/moe-prompt/...).",
+        help="Comma-separated arms (1,1b,2,3,3b,4,5 or full-prompt/rag-bm25/moe-prompt/orch-lora-hybrid/...).",
     )
     run_p.add_argument("--seeds", default="11,29,47", help="Comma-separated integer seeds.")
     run_p.add_argument("--model-id", default=DEFAULT_MODEL_ID, help="Pinned model ID.")
     run_p.add_argument("--revision", default=DEFAULT_REVISION, help="Pinned 40-char commit SHA.")
     run_p.add_argument("--is-local", action="store_true", help="Mark model ref as local.")
-    run_p.add_argument("--adapter-id", default=None, help="Distilled LoRA ID for Arm 3/3b.")
+    run_p.add_argument("--adapter-id", default=None, help="Distilled LoRA ID for Arm 3/3b/5.")
     run_p.add_argument("--rl-adapter-id", default=None, help="Stage-2 RL LoRA ID for Arm 4.")
+    run_p.add_argument(
+        "--router-adapter-id",
+        default=None,
+        help="Trained Orchestration LM router LoRA ID for Arm 5.",
+    )
     run_p.add_argument(
         "--stream-ttft",
         action="store_true",
         help="Use SSE streaming to measure first-token TTFT accurately.",
+    )
+    run_p.add_argument(
+        "--disable-tier-gate",
+        action="store_true",
+        help="Disable external router tier-filtering for Arm 3/3b to test model-level policy enforcement.",
     )
     run_p.add_argument("--max-turns", type=int, default=3, help="Max rollout turns for Arm 4.")
     run_p.add_argument(
@@ -686,8 +801,20 @@ def build_parser() -> argparse.ArgumentParser:
     rl_p.add_argument("--revision", default=DEFAULT_REVISION, help="40-char commit SHA.")
     rl_p.add_argument("--is-local", action="store_true", help="Mark model ref as local.")
     rl_p.add_argument("--output-dir", required=True, help="RL adapter output directory.")
-    rl_p.add_argument("--group-size", type=int, default=4, help="GRPO rollout group size.")
+    rl_p.add_argument("--group-size", type=int, default=8, help="GRPO rollout group size.")
     rl_p.add_argument("--max-turns", type=int, default=4, help="Max multi-turn rollout steps.")
+    rl_p.add_argument(
+        "--max-completion-length",
+        type=int,
+        default=1024,
+        help="Max token length for GRPO rollout completions.",
+    )
+    rl_p.add_argument(
+        "--use-shaped-reward",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Use dense partial-check shaped reward instead of sparse binary reward.",
+    )
     rl_p.add_argument(
         "--exploration-bonus-weight",
         type=float,
@@ -710,6 +837,27 @@ def build_parser() -> argparse.ArgumentParser:
     rl_p.add_argument("--dry-run", action="store_true", help="Validate without GPU training.")
     rl_p.add_argument("--json", action="store_true", help="Emit JSON metadata to stdout.")
     rl_p.set_defaults(func=_cmd_rl_train)
+
+    router_p = subparsers.add_parser(
+        "train-router", help="Fine-tune an Orchestration LM router LoRA adapter."
+    )
+    router_p.add_argument("--skills-dir", required=True, help="Root directory containing SKILL.md.")
+    router_p.add_argument("--evals", required=True, help="Path to JSON/JSONL eval suite.")
+    router_p.add_argument("--model-id", default=DEFAULT_MODEL_ID, help="Base Hugging Face ID.")
+    router_p.add_argument("--revision", default=DEFAULT_REVISION, help="40-char commit SHA.")
+    router_p.add_argument("--is-local", action="store_true", help="Mark model ref as local.")
+    router_p.add_argument("--output-dir", required=True, help="Router adapter output directory.")
+    router_p.add_argument("--lora-r", type=int, default=8, help="Router LoRA rank r.")
+    router_p.add_argument("--lora-alpha", type=int, default=16, help="Router LoRA scaling alpha.")
+    router_p.add_argument("--epochs", type=int, default=3, help="Number of SFT epochs.")
+    router_p.add_argument("--batch-size", type=int, default=4, help="SFT batch size.")
+    router_p.add_argument(
+        "--max-seq-length", type=int, default=512, help="Max sequence length for router SFT."
+    )
+    router_p.add_argument("--seed", type=int, default=11, help="Deterministic training seed.")
+    router_p.add_argument("--dry-run", action="store_true", help="Validate without GPU training.")
+    router_p.add_argument("--json", action="store_true", help="Emit JSON metadata to stdout.")
+    router_p.set_defaults(func=_cmd_train_router)
 
     return parser
 

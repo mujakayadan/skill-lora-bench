@@ -6,6 +6,7 @@ from skill_lora_bench.arm1 import evaluate_response, format_system_prompt, run_a
 from skill_lora_bench.arm2 import compute_routing_metrics, has_policy_violation, run_arm2
 from skill_lora_bench.arm3 import run_arm3
 from skill_lora_bench.arm4 import run_arm4
+from skill_lora_bench.arm5 import run_arm5
 from skill_lora_bench.cli import build_parser, main
 from skill_lora_bench.corpus import compute_corpus_hash, load_eval_suite, load_skill_corpus
 from skill_lora_bench.distill import (
@@ -36,6 +37,22 @@ from skill_lora_bench.models import (
     to_json,
     to_json_value,
 )
+from skill_lora_bench.orch_router import (
+    DEFAULT_ROUTER_SYSTEM_PROMPT,
+    VALID_TIERS,
+    OrchRouterClient,
+    OrchRouterMeta,
+    OrchRouterTrainConfig,
+    ParsedRoutePrediction,
+    RouteDecision,
+    RouterTrainingSample,
+    TierName,
+    build_router_training_samples,
+    compute_router_adapter_id,
+    filter_schemas_by_tier,
+    parse_router_prediction,
+    train_orch_router,
+)
 from skill_lora_bench.rag_bm25 import BM25Index, run_rag_bm25
 from skill_lora_bench.report import render_markdown_report, write_report_artifacts
 from skill_lora_bench.rl_train import (
@@ -43,7 +60,9 @@ from skill_lora_bench.rl_train import (
     RLTrainConfig,
     SEALReplaySample,
     build_seal_replay_batch,
+    compute_nonzero_std_fraction,
     compute_rl_adapter_id,
+    compute_shaped_reward,
     train_rl_orchestrator,
 )
 from skill_lora_bench.rollout import (
@@ -85,8 +104,10 @@ from skill_lora_bench.trajectories import (
 
 __all__ = [
     "DEFAULT_MINIMAL_SYSTEM_PROMPT",
+    "DEFAULT_ROUTER_SYSTEM_PROMPT",
     "REDACTED",
     "VALID_ARMS",
+    "VALID_TIERS",
     "AdapterMetadata",
     "ArmName",
     "ArmSummary",
@@ -106,21 +127,28 @@ __all__ = [
     "ModelRef",
     "MultiTurnRolloutEnv",
     "OpenAIInferenceClient",
+    "OrchRouterClient",
+    "OrchRouterMeta",
+    "OrchRouterTrainConfig",
     "PairedDelta",
+    "ParsedRoutePrediction",
     "RLAdapterMetadata",
     "RLTrainConfig",
     "RolloutTrajectory",
     "RolloutTurn",
+    "RouteDecision",
     "RouteRequest",
     "RouteResponse",
     "RouterClient",
     "RouterClientError",
+    "RouterTrainingSample",
     "RouterTransport",
     "RoutingMetrics",
     "RunTrace",
     "SEALReplaySample",
     "SchemaValidationError",
     "SkillDoc",
+    "TierName",
     "TrajectoryDataset",
     "TrajectorySample",
     "WorkerExecutor",
@@ -128,15 +156,20 @@ __all__ = [
     "aggregate_runs",
     "assert_pinned_revision",
     "build_parser",
+    "build_router_training_samples",
     "build_seal_replay_batch",
     "compact_worker_summary",
     "compute_adapter_id",
     "compute_corpus_hash",
     "compute_exploration_diversity",
+    "compute_nonzero_std_fraction",
     "compute_rl_adapter_id",
+    "compute_router_adapter_id",
     "compute_routing_metrics",
+    "compute_shaped_reward",
     "distill_skill_adapter",
     "evaluate_response",
+    "filter_schemas_by_tier",
     "format_rollout_summary_jsonl",
     "format_system_prompt",
     "generate_teacher_trajectories",
@@ -145,6 +178,7 @@ __all__ = [
     "load_skill_corpus",
     "load_trajectories_jsonl",
     "main",
+    "parse_router_prediction",
     "redact_headers",
     "redact_text",
     "render_markdown_report",
@@ -152,10 +186,12 @@ __all__ = [
     "run_arm2",
     "run_arm3",
     "run_arm4",
+    "run_arm5",
     "run_rag_bm25",
     "score_turn_exploration",
     "to_json",
     "to_json_value",
+    "train_orch_router",
     "train_rl_orchestrator",
     "validate_model_ref",
     "write_report_artifacts",

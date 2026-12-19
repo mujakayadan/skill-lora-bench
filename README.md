@@ -1,13 +1,13 @@
 <h1 align="center">skill-lora-bench</h1>
 
 <p align="center">
-  <em>6-arm challenger benchmark · BM25 RAG · Decision-Model MoE routing · Skill-to-LoRA &amp; LOrE orchestration RL</em>
+  <em>7-arm challenger benchmark · BM25 RAG · Decision-Model &amp; Orchestration LM routing · Skill-to-LoRA &amp; LOrE orchestration RL</em>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-%3E%3D3.13-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python >= 3.13" />
   <img src="https://img.shields.io/badge/uv-managed-1A1B27?style=for-the-badge" alt="Managed with uv" />
-  <img src="https://img.shields.io/badge/Experiment-6--Arm_Protocol-30A2FF?style=for-the-badge" alt="6-Arm Protocol" />
+  <img src="https://img.shields.io/badge/Experiment-7--Arm_Protocol-30A2FF?style=for-the-badge" alt="7-Arm Protocol" />
   <a href="https://doi.org/10.5281/zenodo.25219988">
     <img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25219988-007EC6?style=for-the-badge" alt="Zenodo DOI" />
   </a>
@@ -34,6 +34,7 @@ The companion paper, [*How Much Harness Does a Tool-Using Model Need?*](paper/ma
 | **Arm 3a (`moe-lora-sft`)** | Core habits distilled into SFT LoRA | Omitted (promptless ablation) | Zero-context capacity limit of LoRA weights alone |
 | **Arm 3b (`moe-lora-hybrid`)** | Core habits distilled into SFT LoRA | Policy-gated schemas kept in context | Hybrid weights (skills) + context (volatile schemas) |
 | **Arm 4 (`moe-lora-rl`)** | Stage-2 `MT-GRPO` LoRA + exploration bonus | Policy-gated schemas + compact worker summaries | Gains from curing exploration contraction (`LOrE`) |
+| **Arm 5 (`orch-lora-hybrid`)** | Core habits distilled into SFT/RL LoRA | Orchestration LM router (`train-router`) + hard tier-policy gate | Learned small-LM orchestration routing vs. lexical MoE gate |
 
 ## How it works
 
