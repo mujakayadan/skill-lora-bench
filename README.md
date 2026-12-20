@@ -22,7 +22,7 @@ Stuffing every `SKILL.md` guide and MCP tool schema into every turn burns input 
 
 `skill-lora-bench` isolates prompt gating, unstructured lexical retrieval (`BM25`), context-distilled LoRA weights, hybrid LoRA + schema injection, and **LOrE-style Stage-2 multi-turn RL** across a controlled 3-slice (`train`, held-out `test_id`, OOD `test_churn`) multi-seed (`[11, 29, 47]`) evaluation suite on open-weight models (`vLLM`) with SSE first-token TTFT telemetry and [litemcp](https://github.com/mujakayadan/litemcp).
 
-The companion paper, [*How Much Harness Does a Tool-Using Model Need?*](paper/main.pdf) ([LaTeX source](paper/main.tex), DOI [`10.5281/zenodo.25431071`](https://doi.org/10.5281/zenodo.25431071)), reports the full 8,976-trace v3 empirical study across `Qwen2.5-7B-Instruct`, `Qwen2.5-3B-Instruct`, `Meta-Llama-3.1-8B-Instruct`, and public **BFCL v4**.
+The companion paper, [*How Much Harness Does a Tool-Using Model Need?*](paper/main.pdf) ([LaTeX source](paper/main.tex), DOI [`10.5281/zenodo.25431071`](https://doi.org/10.5281/zenodo.25431071)), reports the full 9,408-trace v3 empirical study across `Qwen2.5-7B-Instruct`, `Qwen2.5-3B-Instruct`, `Meta-Llama-3.1-8B-Instruct`, public **BFCL v4**, and six hosted decision APIs (`gemini-decision-1/2`, TypeSafe `jev-1.14.0`, and Cloudflare `clef`/`clef-2`/`clef-flash`).
 
 ## Experimental arms
 
