@@ -298,7 +298,27 @@ Table~\ref{tab:hosted-decisions} reveals a sharp zero-shot vs.\ supervised Paret
 \section{Productionizing the Split Harness}
 \label{sec:production}
 
-Following these findings, we implemented the winning split-harness contract directly in \texttt{litemcp}: a \texttt{lora-hybrid} routing mode on \texttt{POST /route} that returns \texttt{includeSkillDocs: false}, \texttt{compactSchemasOnly: true}, an optional \texttt{adapterHint}, and strictly tier-gated tool schemas, alongside an OpenAI-compatible \texttt{openai-orch} decision provider for plugging in trained Orchestration-LM routers or hosted decision APIs behind the same fail-closed tier gate.
+Following these findings, we implemented the winning split-harness contract directly in \texttt{litemcp} and deployed it on our live 41-server \texttt{tickit} operations hub (\texttt{28} plugins, \texttt{50} \texttt{SKILL.md} files, $\approx$54,725 static prompt tokens). The hub exposes: (i) a \texttt{lora-hybrid} routing mode on \texttt{POST /route} and \texttt{/mcp/\_router} that returns \texttt{includeSkillDocs: false}, \texttt{compactSchemasOnly: true}, an optional \texttt{adapterHint}, and strictly tier-gated tool schemas; (ii) a cascaded decision provider (\texttt{--provider cascade --fallback-provider jev|clef|gemini-decision}) that routes high-confidence queries lexically in $<5$\,ms and escalates only ambiguous queries; and (iii) privacy-safe JSONL routing telemetry (\texttt{--metrics-file}, surfaced via \texttt{ops router stats}) plus an end-to-end live-hub self-benchmark (\texttt{ops bench --live-hub}).
+
+\begin{table}[t]
+\centering
+\caption{End-to-end production hub benchmark (\texttt{ops bench --live-hub}) on the live 41-server \texttt{tickit} HTTP MCP hub (28 plugins, 50 \texttt{SKILL.md} files, $\approx$54,725 static tokens; 12 single- and multi-plugin tasks across read and write tiers).}
+\label{tab:live-hub}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llrrrrrrr}
+\toprule
+\textbf{Hub Provider} & \textbf{Skill Mode} & \textbf{F1} & \textbf{Recall} & \textbf{Comp.\ Rec.} & \textbf{PVR} & \textbf{Tok.\ (Red.)} & \textbf{Plug / Tools} & \textbf{p50 / p95 (ms)} \\
+\midrule
+\texttt{lexical}                      & \texttt{routed}      & 68.9\% & 100.0\% & 100.0\% & 0.0\% & 5,336 (90.2\%) & 2.42 / 16.58 & \textbf{4.1 / 7.7} \\
+\texttt{cascade $\to$ gemini-decision} & \texttt{routed}      & 68.9\% & 100.0\% & 100.0\% & 0.0\% & 5,336 (90.2\%) & 2.42 / 16.58 & 172.5 / 431.1 \\
+\texttt{cascade $\to$ jev}            & \texttt{routed}      & 81.7\% & 100.0\% & 100.0\% & 0.0\% & 4,184 (92.4\%) & 1.92 / 11.58 & 221.6 / 386.3 \\
+\texttt{cascade $\to$ jev}            & \texttt{lora-hybrid} & \textbf{84.4\%} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{0.0\%} & \textbf{510 (99.1\%)} & \textbf{1.83 / 11.33} & 207.9 / 448.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:live-hub} confirms our benchmark conclusions in live production: \texttt{cascade $\to$ jev} lifts live-hub routing F1 by $+12.8$--$15.5$\,pp over zero-network \texttt{lexical} routing (81.7\%--84.4\% vs.\ 68.9\%) while preserving 100.0\% recall, 100.0\% composite recall, and 0.0\% policy violations. Switching from \texttt{routed} to \texttt{lora-hybrid} cuts per-turn context from 54,725 static tokens down to \textbf{510 tokens (99.1\% reduction)}, validating the split-harness design end-to-end on a 41-server registry.
 
 \section{Limitations and Future Work}
 \label{sec:limitations}
