@@ -1,4 +1,4 @@
-name: Notify Portfolio on Paper Update
+name: Notify Blog on Paper Update
 
 on:
   push:
@@ -9,5 +9,5 @@ on:
 
 jobs:
   notify:
-    uses: mujakayadan/portfolio/.github/workflows/notify-paper-updated.yml@main
+    uses: mujakayadan/blog/.github/workflows/notify-paper-updated.yml@8ed3438f939774f40f365fbb1e91818b6786efc1 # main
     secrets: inherit
